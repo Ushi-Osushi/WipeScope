@@ -1,9 +1,24 @@
-/** 盤面に置くオブジェクトの種類。将来ここに 'text' 'aoe' などを追加する想定 */
-export type ObjType = 'player' | 'waymark' | 'enemy';
+/**
+ * 盤面に置くオブジェクトの種類
+ * player=プレイヤー駒 / aoe=攻撃範囲 / enemy=BOSS / drawing=フリーハンド / waymark=フィールドマーカー
+ */
+export type ObjType = 'player' | 'aoe' | 'enemy' | 'drawing' | 'waymark';
+export type AoeShape = 'circle' | 'donut' | 'fan' | 'line';
+
+/** 種類ごとの追加情報 */
+export interface ObjProps {
+  shape?: AoeShape; // 攻撃範囲の形
+  inner?: number; // ドーナツの穴の大きさ（外径に対する比率 0〜1）
+  angle?: number; // 扇の角度（度）
+  paths?: [number, number][][]; // フリーハンドの線。枠内の相対座標（0〜1）
+  sw?: number; // フリーハンドの線の太さ（盤面幅に対する比率）
+}
 
 /**
  * 盤面オブジェクト。座標 x / y は盤面に対する相対値（0〜1）。
  * x=0.5, y=0.5 が盤面中央。
+ * w / h（攻撃範囲・フリーハンドの枠の幅と高さ）は「盤面の幅」に対する比率。
+ * 縦横とも幅基準にすることで、どの画面でも円は円のまま表示される。
  */
 export interface BoardObject {
   id: string;
@@ -12,9 +27,13 @@ export interface BoardObject {
   color: string; // #rrggbb
   x: number;
   y: number;
-  size: number; // 標準サイズに対する倍率
-  rotation: number; // 度（MVPでは未使用・将来用）
+  size: number; // 大きさの倍率
+  rotation: number; // 回転（度）。攻撃範囲・フリーハンドで使用
   z: number; // 重なり順
+  opacity: number; // 不透明度 0〜1（画面上は「透過度」= 1 − opacity で表示）
+  w: number;
+  h: number;
+  props: ObjProps;
 }
 
 export interface Room {
@@ -35,7 +54,7 @@ export interface Participant {
 
 /** 参加者間でやり取りする同期メッセージ */
 export type SyncEvent =
-  | { t: 'move'; id: string; x: number; y: number }
+  | { t: 'patch'; id: string; patch: Partial<BoardObject> }
   | { t: 'upsert'; objs: BoardObject[] }
   | { t: 'delete'; ids: string[] }
   | { t: 'replace'; objs: BoardObject[] }

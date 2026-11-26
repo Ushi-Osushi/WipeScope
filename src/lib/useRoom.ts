@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { backend } from './backend';
-import { ALLOWED_IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_OBJECTS, defaultPlayers, ringPosition } from './defaults';
+import { ALLOWED_IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_OBJECTS, defaultPlayers, normalizeObject, ringPosition } from './defaults';
 import type { BoardObject, ConnStatus, Connection, Participant, Room, RoomPatch, SyncEvent } from './types';
 import { errorMessage, shortId } from './util';
 
@@ -83,7 +83,7 @@ export function useRoom(roomId: string, myName: string | null, onError: (msg: st
     const dragging = draggingRef.current;
     setObjects((prev) => {
       const mine = dragging ? prev.find((o) => o.id === dragging) : undefined;
-      return data.objects.map((o) => (mine && o.id === mine.id ? mine : o));
+      return data.objects.map((o) => (mine && o.id === mine.id ? mine : normalizeObject(o)));
     });
     return true;
   }, [roomId, setObjects]);
@@ -123,10 +123,10 @@ export function useRoom(roomId: string, myName: string | null, onError: (msg: st
   const handleEvent = useCallback(
     (e: SyncEvent) => {
       switch (e.t) {
-        case 'move':
-          if (draggingRef.current === e.id) return; // 自分がつかんでいる駒は自分優先
-          markRemoteDrag(e.id);
-          setObjects((prev) => prev.map((o) => (o.id === e.id ? { ...o, x: e.x, y: e.y } : o)));
+        case 'patch':
+          if (draggingRef.current === e.id) return; // 自分が操作中のオブジェクトは自分優先
+          if ('x' in e.patch || 'y' in e.patch) markRemoteDrag(e.id);
+          setObjects((prev) => prev.map((o) => (o.id === e.id ? { ...o, ...e.patch } : o)));
           break;
         case 'upsert':
           setObjects((prev) => {
@@ -197,49 +197,52 @@ export function useRoom(roomId: string, myName: string | null, onError: (msg: st
 
   const send = (e: SyncEvent) => connRef.current?.send(e);
 
-  // ---- ドラッグ移動 ----
-  const pendingMoves = useRef(new Map<string, { x: number; y: number }>());
-  const moveTimer = useRef<number | undefined>();
-  const lastMoveSent = useRef(0);
-  const sendMoves = useCallback(() => {
-    moveTimer.current = undefined;
-    lastMoveSent.current = performance.now();
-    for (const [id, p] of pendingMoves.current) connRef.current?.send({ t: 'move', id, ...p });
-    pendingMoves.current.clear();
+  // ---- ドラッグ中の連続更新（移動・拡大縮小・回転） ----
+  const pendingLive = useRef(new Map<string, Partial<BoardObject>>());
+  const liveTimer = useRef<number | undefined>();
+  const lastLiveSent = useRef(0);
+  const sendLive = useCallback(() => {
+    liveTimer.current = undefined;
+    lastLiveSent.current = performance.now();
+    for (const [id, patch] of pendingLive.current) connRef.current?.send({ t: 'patch', id, patch });
+    pendingLive.current.clear();
   }, []);
 
-  const moveObject = useCallback(
-    (id: string, x: number, y: number) => {
+  /** ドラッグ中に呼ぶ。手元にはすぐ反映し、他の参加者へは間引いて送る */
+  const liveUpdate = useCallback(
+    (id: string, patch: Partial<BoardObject>) => {
       draggingRef.current = id;
-      setObjects((prev) => prev.map((o) => (o.id === id ? { ...o, x, y } : o)));
-      pendingMoves.current.set(id, { x, y });
-      if (moveTimer.current === undefined) {
-        const wait = Math.max(0, MOVE_SEND_INTERVAL - (performance.now() - lastMoveSent.current));
-        moveTimer.current = window.setTimeout(sendMoves, wait);
+      setObjects((prev) => prev.map((o) => (o.id === id ? { ...o, ...patch } : o)));
+      pendingLive.current.set(id, { ...pendingLive.current.get(id), ...patch });
+      if (liveTimer.current === undefined) {
+        const wait = Math.max(0, MOVE_SEND_INTERVAL - (performance.now() - lastLiveSent.current));
+        liveTimer.current = window.setTimeout(sendLive, wait);
       }
     },
-    [sendMoves, setObjects],
+    [sendLive, setObjects],
   );
 
-  const endMove = useCallback(
+  /** ドラッグ終了時に呼ぶ。最終的な位置・大きさを送って保存する */
+  const endLive = useCallback(
     (id: string) => {
       draggingRef.current = null;
-      pendingMoves.current.delete(id);
-      const obj = objsRef.current.find((o) => o.id === id);
-      if (!obj) return;
-      send({ t: 'upsert', objs: [obj] }); // 最終位置を確定
+      pendingLive.current.delete(id);
+      const o = objsRef.current.find((x) => x.id === id);
+      if (!o) return;
+      send({ t: 'patch', id, patch: { x: o.x, y: o.y, w: o.w, h: o.h, rotation: o.rotation } });
       schedulePersist([id], 0);
     },
     [schedulePersist],
   );
 
+  const moveObject = useCallback((id: string, x: number, y: number) => liveUpdate(id, { x, y }), [liveUpdate]);
+
   // ---- 編集 ----
   const updateObject = useCallback(
     (id: string, patch: Partial<BoardObject>) => {
       setObjects((prev) => prev.map((o) => (o.id === id ? { ...o, ...patch } : o)));
-      const obj = objsRef.current.find((o) => o.id === id);
-      if (!obj) return;
-      send({ t: 'upsert', objs: [obj] });
+      if (!objsRef.current.some((o) => o.id === id)) return;
+      send({ t: 'patch', id, patch });
       schedulePersist([id]);
     },
     [schedulePersist, setObjects],
@@ -321,7 +324,8 @@ export function useRoom(roomId: string, myName: string | null, onError: (msg: st
     myKey,
     remoteDragIds,
     moveObject,
-    endMove,
+    liveUpdate,
+    endLive,
     updateObject,
     addObjects,
     deleteObjects,

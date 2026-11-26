@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Board } from '../components/Board';
+import { Board, W, boardSize } from '../components/Board';
 import { ConfirmDialog, Modal, Toasts, useToasts } from '../components/ui';
 import { backend } from '../lib/backend';
-import { PALETTE, WAYMARKS } from '../lib/defaults';
-import type { BoardObject } from '../lib/types';
+import { MAX_DRAW_POINTS, PALETTE, SHAPE_OPTIONS, TYPE_OPTIONS, WAYMARKS, baseObject, convertType } from '../lib/defaults';
+import type { AoeShape, BoardObject, ObjType } from '../lib/types';
 import { useRoom, type ResetMode } from '../lib/useRoom';
-import { errorMessage, loadDisplayName, saveDisplayName, shortId } from '../lib/util';
+import { errorMessage, loadDisplayName, saveDisplayName } from '../lib/util';
 
 const WAYMARK_POS: Record<string, { x: number; y: number }> = {
   A: { x: 0.5, y: 0.2 }, B: { x: 0.8, y: 0.5 }, C: { x: 0.5, y: 0.8 }, D: { x: 0.2, y: 0.5 },
@@ -31,8 +31,13 @@ export function RoomPage({ roomId }: { roomId: string }) {
   const [uploading, setUploading] = useState(false);
   const [panelOpen, setPanelOpen] = useState(true);
   const fileRef = useRef<HTMLInputElement>(null);
+  /** フリーハンドの描きかけの線（確定前は自分の画面にだけ表示） */
+  const [draft, setDraft] = useState<{ id: string; strokes: [number, number][][] }>({ id: '', strokes: [] });
 
   const selected = r.objects.find((o) => o.id === selectedId) ?? null;
+  const drawTarget =
+    selected && selected.type === 'drawing' && (selected.props.paths ?? []).length === 0 && !readOnly ? selected : null;
+  const draftStrokes = drawTarget && draft.id === drawTarget.id ? draft.strokes : [];
 
   useEffect(() => {
     if (r.room) document.title = `${r.room.name} - ギミック共有ボード`;
@@ -83,25 +88,48 @@ export function RoomPage({ roomId }: { roomId: string }) {
     }
   };
 
-  const addPlayer = () => {
-    const used = new Set(r.objects.map((o) => o.label));
-    let n = 1;
-    while (used.has(`P${n}`)) n++;
-    const count = r.objects.filter((o) => o.type === 'player').length;
-    const obj: BoardObject = {
-      id: shortId(), type: 'player', label: `P${n}`, color: PALETTE[count % PALETTE.length],
-      x: 0.5 + (Math.random() - 0.5) * 0.08, y: 0.5 + (Math.random() - 0.5) * 0.08,
-      size: 1, rotation: 0, z: nextZ(r.objects),
-    };
+  /** ＋オブジェクトを追加：まずプレイヤー駒として追加し、種類はパネルで変更する */
+  const addObject = () => {
+    const base = baseObject({
+      type: 'player',
+      x: 0.5 + (Math.random() - 0.5) * 0.08,
+      y: 0.5 + (Math.random() - 0.5) * 0.08,
+      z: nextZ(r.objects),
+    });
+    const obj = { ...base, ...convertType(base, 'player', r.objects) };
     if (r.addObjects([obj])) setSelectedId(obj.id);
   };
 
-  const addEnemy = () => {
-    const obj: BoardObject = {
-      id: shortId(), type: 'enemy', label: 'BOSS', color: '#7a2230',
-      x: 0.5, y: 0.5, size: 1, rotation: 0, z: nextZ(r.objects),
-    };
-    if (r.addObjects([obj])) setSelectedId(obj.id);
+  /** フリーハンドを確定：描いた線の範囲を枠にして、1枚の絵として扱えるようにする */
+  const finishDrawing = () => {
+    if (!drawTarget) return;
+    const strokes = draftStrokes;
+    const pts = strokes.flat();
+    if (pts.length === 0) {
+      push('盤面をドラッグして線を描いてから押してください', 'error');
+      return;
+    }
+    if (pts.length > MAX_DRAW_POINTS) {
+      push('線が多すぎます。いくつかに分けて描いてください', 'error');
+      return;
+    }
+    const { H } = boardSize(room);
+    const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+    const bw = Math.max(maxX - minX, 4), bh = Math.max(maxY - minY, 4);
+    const r4 = (v: number) => Math.round(v * 10000) / 10000;
+    const paths = strokes.map((s) => s.map(([x, y]) => [r4((x - minX) / bw), r4((y - minY) / bh)] as [number, number]));
+    r.updateObject(drawTarget.id, {
+      x: ((minX + maxX) / 2) / W,
+      y: ((minY + maxY) / 2) / H,
+      w: bw / W,
+      h: bh / W,
+      size: 1,
+      rotation: 0,
+      props: { ...drawTarget.props, paths },
+    });
+    setDraft({ id: '', strokes: [] });
+    push('フリーハンドを確定しました。枠の□で拡大縮小できます');
   };
 
   const addWaymark = (label: string, color: string) => {
@@ -111,10 +139,7 @@ export function RoomPage({ roomId }: { roomId: string }) {
       push(`マーカー ${label} はすでに置かれています`);
       return;
     }
-    const obj: BoardObject = {
-      id: shortId(), type: 'waymark', label, color, ...WAYMARK_POS[label],
-      size: 1, rotation: 0, z: nextZ(r.objects),
-    };
+    const obj = baseObject({ type: 'waymark', label, color, ...WAYMARK_POS[label], z: nextZ(r.objects) });
     r.addObjects([obj]);
   };
 
@@ -169,9 +194,12 @@ export function RoomPage({ roomId }: { roomId: string }) {
             selectedId={selectedId}
             readOnly={readOnly}
             remoteDragIds={r.remoteDragIds}
+            drawMode={drawTarget ? { color: drawTarget.color, sw: drawTarget.props.sw ?? 0.006, opacity: drawTarget.opacity } : null}
+            draftStrokes={draftStrokes}
+            onDraftStroke={(st) => drawTarget && setDraft({ id: drawTarget.id, strokes: [...draftStrokes, st] })}
             onSelect={setSelectedId}
-            onMove={r.moveObject}
-            onMoveEnd={r.endMove}
+            onLive={r.liveUpdate}
+            onLiveEnd={r.endLive}
             onImageError={() => push('背景画像を表示できませんでした', 'error')}
           />
         </main>
@@ -191,10 +219,9 @@ export function RoomPage({ roomId }: { roomId: string }) {
 
             <section>
               <h3>追加</h3>
-              <div className="row">
-                <button className="btn" onClick={addPlayer} disabled={readOnly} title="プレイヤー駒を盤面中央に追加します">＋ 駒を追加</button>
-                <button className="btn" onClick={addEnemy} disabled={readOnly} title="敵（ボス）マーカーを中央に追加します">＋ 敵を追加</button>
-              </div>
+              <button className="btn wide" onClick={addObject} disabled={readOnly} title="盤面中央に追加します。種類は「選択中のオブジェクト」で変更できます">
+                ＋ オブジェクトを追加
+              </button>
               <div className="sub-label">フィールドマーカー</div>
               <div className="waymarks">
                 {WAYMARKS.map((w) => (
@@ -218,7 +245,12 @@ export function RoomPage({ roomId }: { roomId: string }) {
                 <SelectedEditor
                   key={selected.id}
                   obj={selected}
+                  others={r.objects.filter((o) => o.id !== selected.id)}
                   disabled={readOnly}
+                  drafting={!!drawTarget}
+                  draftCount={draftStrokes.length}
+                  onFinishDrawing={finishDrawing}
+                  onUndoStroke={() => drawTarget && setDraft({ id: drawTarget.id, strokes: draftStrokes.slice(0, -1) })}
                   onChange={(patch) => r.updateObject(selected.id, patch)}
                   onDelete={() => {
                     r.deleteObjects([selected.id]);
@@ -226,7 +258,7 @@ export function RoomPage({ roomId }: { roomId: string }) {
                   }}
                 />
               ) : (
-                <p className="muted small">盤面の駒をクリックすると、名前・色の変更や削除ができます。</p>
+                <p className="muted small">盤面のオブジェクトをクリックすると、名前・種類・色などを変更できます。</p>
               )}
             </section>
 
@@ -256,7 +288,7 @@ export function RoomPage({ roomId }: { roomId: string }) {
             </section>
 
             <section className="tips muted small">
-              <div>・駒はドラッグで移動できます</div>
+              <div>・オブジェクトはドラッグで移動できます</div>
               <div>・Delete キーで選択中の駒を削除</div>
               <div>・Esc キーで選択解除</div>
             </section>
@@ -316,8 +348,21 @@ function nextZ(objs: BoardObject[]) {
   return objs.reduce((m, o) => Math.max(m, o.z), 0) + 1;
 }
 
-function SelectedEditor(p: { obj: BoardObject; disabled: boolean; onChange(patch: Partial<BoardObject>): void; onDelete(): void }) {
+function SelectedEditor(p: {
+  obj: BoardObject;
+  others: BoardObject[];
+  disabled: boolean;
+  drafting: boolean;
+  draftCount: number;
+  onFinishDrawing(): void;
+  onUndoStroke(): void;
+  onChange(patch: Partial<BoardObject>): void;
+  onDelete(): void;
+}) {
   const o = p.obj;
+  const setProps = (patch: Partial<BoardObject['props']>) => p.onChange({ props: { ...o.props, ...patch } });
+  const shape = o.props.shape ?? 'circle';
+  const transparency = Math.round((1 - o.opacity) * 100);
   return (
     <div className="editor">
       <label>
@@ -329,6 +374,68 @@ function SelectedEditor(p: { obj: BoardObject; disabled: boolean; onChange(patch
           onChange={(e) => p.onChange({ label: e.target.value })}
         />
       </label>
+
+      {o.type === 'waymark' ? (
+        <div className="muted small">種類：フィールドマーカー</div>
+      ) : (
+        <label>
+          種類
+          <select
+            value={o.type}
+            disabled={p.disabled}
+            onChange={(e) => p.onChange(convertType(o, e.target.value as Exclude<ObjType, 'waymark'>, p.others))}
+          >
+            {TYPE_OPTIONS.map((t) => (
+              <option key={t.value} value={t.value}>{t.label}</option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      {o.type === 'aoe' && (
+        <>
+          <label>
+            形
+            <select value={shape} disabled={p.disabled} onChange={(e) => setProps({ shape: e.target.value as AoeShape })}>
+              {SHAPE_OPTIONS.map((t) => (
+                <option key={t.value} value={t.value}>{t.label}</option>
+              ))}
+            </select>
+          </label>
+          {shape === 'donut' && (
+            <Slider label="穴の大きさ" unit="%" min={5} max={95} step={1}
+              value={Math.round((o.props.inner ?? 0.5) * 100)} disabled={p.disabled}
+              onChange={(v) => setProps({ inner: v / 100 })} />
+          )}
+          {shape === 'fan' && (
+            <Slider label="扇の角度" unit="°" min={5} max={360} step={1}
+              value={Math.round(o.props.angle ?? 90)} disabled={p.disabled}
+              onChange={(v) => setProps({ angle: v })} />
+          )}
+        </>
+      )}
+
+      {o.type === 'drawing' && p.drafting && (
+        <div className="draw-box">
+          <p className="small">盤面をドラッグして描いてください（{p.draftCount}本）</p>
+          <button className="btn primary" onClick={p.onFinishDrawing}>描画が終わったら押してください</button>
+          <button className="btn" onClick={p.onUndoStroke} disabled={p.draftCount === 0}>↶ 1本戻す</button>
+        </div>
+      )}
+      {o.type === 'drawing' && !p.drafting && (o.props.paths ?? []).length > 0 && (
+        <button className="btn" disabled={p.disabled} onClick={() => setProps({ paths: [] })} title="今の線を消して描き直します">
+          ✎ 描き直す
+        </button>
+      )}
+
+      {(o.type === 'aoe' || (o.type === 'drawing' && !p.drafting)) && (
+        <>
+          <Slider label="向き" unit="°" min={0} max={359} step={1} value={Math.round(o.rotation)} disabled={p.disabled}
+            onChange={(v) => p.onChange({ rotation: v })} />
+          <p className="muted small hint">枠の□をドラッグで拡大縮小（上下・左右・斜め）、○で回転できます。</p>
+        </>
+      )}
+
       <div className="sub-label">色</div>
       <div className="swatches">
         {PALETTE.map((c) => (
@@ -347,15 +454,30 @@ function SelectedEditor(p: { obj: BoardObject; disabled: boolean; onChange(patch
           ＋
         </label>
       </div>
-      <label>
-        大きさ <span className="muted small">×{o.size.toFixed(1)}</span>
-        <input
-          type="range" min={0.5} max={3} step={0.1} value={o.size} disabled={p.disabled}
-          onChange={(e) => p.onChange({ size: Number(e.target.value) })}
-        />
-      </label>
+
+      <Slider label="大きさ" unit="" prefix="×" min={0.5} max={3} step={0.1} value={o.size} disabled={p.disabled}
+        format={(v) => v.toFixed(1)} onChange={(v) => p.onChange({ size: v })} />
+      <Slider label="透過度" unit="%" min={0} max={100} step={1} value={transparency} disabled={p.disabled}
+        onChange={(v) => p.onChange({ opacity: Math.round((1 - v / 100) * 100) / 100 })} />
+
       <button className="btn danger-outline" onClick={p.onDelete} disabled={p.disabled}>🗑 このオブジェクトを削除</button>
     </div>
+  );
+}
+
+function Slider(p: {
+  label: string; unit: string; prefix?: string; min: number; max: number; step: number; value: number; disabled: boolean;
+  format?(v: number): string; onChange(v: number): void;
+}) {
+  return (
+    <label>
+      <span className="slider-head">
+        {p.label}
+        <span className="muted small">{p.prefix}{p.format ? p.format(p.value) : p.value}{p.unit}</span>
+      </span>
+      <input type="range" min={p.min} max={p.max} step={p.step} value={p.value} disabled={p.disabled}
+        onChange={(e) => p.onChange(Number(e.target.value))} />
+    </label>
   );
 }
 
