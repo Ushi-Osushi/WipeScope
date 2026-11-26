@@ -9,11 +9,14 @@ const BUCKET = 'backgrounds';
  * - 同期：Realtime Broadcast（ドラッグ中の座標など）＋ Presence（参加者一覧）
  * - 画像：Storage の公開バケット
  */
-export function createSupabaseBackend(url: string, key: string): Backend {
-  const sb: SupabaseClient = createClient(url, key, {
+export function createSupabaseClient(url: string, key: string): SupabaseClient {
+  return createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
     realtime: { params: { eventsPerSecond: 30 } },
   });
+}
+
+export function createSupabaseBackend(sb: SupabaseClient): Backend {
 
   async function rpc<T = unknown>(fn: string, args: Record<string, unknown>): Promise<T> {
     const { data, error } = await sb.rpc(fn, args);

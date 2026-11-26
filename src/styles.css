@@ -185,3 +185,36 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 .snap-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .snap-name em { font-style: normal; font-size: 11px; margin-left: 8px; padding: 1px 6px; border-radius: 4px; background: var(--accent); color: #fff; font-weight: 600; }
 @media (max-width: 760px) { .snap-title { display: none; } }
+
+/* ---------- 管理者画面 ---------- */
+.admin-link { margin-top: 18px; display: flex; justify-content: flex-end; }
+.btn.small-btn { padding: 5px 10px; font-size: 12px; color: var(--muted); }
+.admin { height: 100%; overflow-y: auto; padding: 20px 24px 60px; max-width: 1200px; margin: 0 auto; }
+.admin-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+.admin-head h1 { font-size: 20px; }
+.row-inline { display: flex; gap: 6px; flex-wrap: wrap; }
+.admin-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+.admin-tabs button { padding: 9px 16px; background: none; border: none; border-bottom: 2px solid transparent; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
+.admin-tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+.admin-tabs .count { margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: var(--bg3); font-size: 12px; }
+.admin-error { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: #4a1f1f; border: 1px solid #7a3232; border-radius: 6px; color: #ffd0ce; margin-bottom: 12px; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+.admin-table { width: 100%; border-collapse: collapse; }
+.admin-table th, .admin-table td { padding: 9px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+.admin-table th { font-size: 12px; color: var(--muted); font-weight: 600; background: var(--bg2); }
+.admin-table tr:last-child td { border-bottom: none; }
+.admin-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.admin-table .nowrap { white-space: nowrap; }
+.admin-table .actions { white-space: nowrap; text-align: right; }
+.admin-table .actions .btn { margin-left: 6px; padding: 5px 10px; }
+.cell-name { font-weight: 600; }
+.admin-toolbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
+.check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+.image-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.image-card { display: flex; flex-direction: column; gap: 8px; padding: 10px; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; }
+.image-card.unused { border-style: dashed; }
+.thumb { display: block; aspect-ratio: 16 / 10; background: #0c0e12; border-radius: 6px; overflow: hidden; }
+.thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.image-meta { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+.usage ul { margin: 0; padding-left: 16px; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 4px; background: #3a3215; color: #f2d88a; font-size: 11px; }

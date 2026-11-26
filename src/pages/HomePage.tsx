@@ -66,6 +66,12 @@ export function HomePage() {
             <li>アカウント登録は不要です。URLを知っている人だけが参加できます。</li>
           </ol>
         </div>
+
+        <div className="admin-link">
+          <button type="button" className="btn small-btn" onClick={() => navigate('/admin')} title="ルームや画像の管理（管理者パスワードが必要）">
+            🔑 管理者画面
+          </button>
+        </div>
       </div>
     </div>
   );
