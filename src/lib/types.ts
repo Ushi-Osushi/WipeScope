@@ -34,6 +34,7 @@ export interface BoardObject {
   w: number;
   h: number;
   props: ObjProps;
+  locked: boolean; // ロック中は選択のみ可能（移動・編集・削除不可）
 }
 
 export interface Room {
@@ -42,10 +43,11 @@ export interface Room {
   bgUrl: string | null;
   bgWidth: number | null;
   bgHeight: number | null;
+  title: string | null; // 表示中の保存データの名前
   createdAt: string;
 }
 
-export type RoomPatch = Partial<Pick<Room, 'name' | 'bgUrl' | 'bgWidth' | 'bgHeight'>>;
+export type RoomPatch = Partial<Pick<Room, 'name' | 'bgUrl' | 'bgWidth' | 'bgHeight' | 'title'>>;
 
 export interface Participant {
   key: string; // タブごとの一意キー
@@ -58,7 +60,8 @@ export type SyncEvent =
   | { t: 'upsert'; objs: BoardObject[] }
   | { t: 'delete'; ids: string[] }
   | { t: 'replace'; objs: BoardObject[] }
-  | { t: 'room'; patch: RoomPatch };
+  | { t: 'room'; patch: RoomPatch }
+  | { t: 'reload' }; // 大きな変更（保存データの読み込み）後に、最新状態を読み直してもらう
 
 export type ConnStatus = 'connecting' | 'online' | 'offline';
 
@@ -74,6 +77,24 @@ export interface Connection {
   close(): void;
 }
 
+/** 保存データ（背景画像＋オブジェクトの組） */
+export interface SnapshotSummary {
+  id: string;
+  name: string;
+  updatedAt: string;
+  count: number; // オブジェクト数
+  hasBg: boolean;
+}
+export interface Snapshot {
+  id: string;
+  name: string;
+  bgUrl: string | null;
+  bgWidth: number | null;
+  bgHeight: number | null;
+  objects: BoardObject[];
+}
+export type SnapshotData = Omit<Snapshot, 'id' | 'name'>;
+
 /** 保存・同期の実装を差し替えられるようにするためのインターフェース */
 export interface Backend {
   mode: 'supabase' | 'local';
@@ -85,4 +106,8 @@ export interface Backend {
   replaceObjects(roomId: string, objs: BoardObject[]): Promise<void>;
   uploadBackground(roomId: string, file: File): Promise<string>;
   connect(roomId: string, me: Participant, h: ConnectHandlers): Connection;
+  listSnapshots(roomId: string): Promise<SnapshotSummary[]>;
+  saveSnapshot(roomId: string, name: string, data: SnapshotData): Promise<void>; // 同名は上書き
+  getSnapshot(roomId: string, id: string): Promise<Snapshot | null>;
+  deleteSnapshot(roomId: string, id: string): Promise<void>;
 }

@@ -3,7 +3,7 @@ import { Board, W, boardSize } from '../components/Board';
 import { ConfirmDialog, Modal, Toasts, useToasts } from '../components/ui';
 import { backend } from '../lib/backend';
 import { MAX_DRAW_POINTS, PALETTE, SHAPE_OPTIONS, TYPE_OPTIONS, WAYMARKS, baseObject, convertType } from '../lib/defaults';
-import type { AoeShape, BoardObject, ObjType } from '../lib/types';
+import type { AoeShape, BoardObject, ObjType, SnapshotSummary } from '../lib/types';
 import { useRoom, type ResetMode } from '../lib/useRoom';
 import { errorMessage, loadDisplayName, saveDisplayName } from '../lib/util';
 
@@ -13,9 +13,9 @@ const WAYMARK_POS: Record<string, { x: number; y: number }> = {
 };
 
 const RESET_TEXT: Record<ResetMode, { title: string; message: string; label: string }> = {
-  positions: { title: '駒の位置をリセット', message: 'プレイヤー駒を中央の円形配置に戻します。名前・色・マーカーはそのままです。', label: 'リセット' },
-  initial: { title: '初期状態に戻す', message: '盤面のオブジェクトをすべて消して、P1〜P8の初期配置に戻します。参加者全員の画面に反映されます。', label: '初期状態に戻す' },
-  clear: { title: 'すべて削除', message: '盤面上のオブジェクトをすべて削除します。参加者全員の画面に反映されます。', label: 'すべて削除' },
+  positions: { title: '駒の位置をリセット', message: 'プレイヤー駒を中央の円形配置に戻します。名前・色・マーカーはそのままです（ロック中の駒は動かしません）。', label: 'リセット' },
+  initial: { title: '初期状態に戻す', message: 'ロック中を含む盤面のオブジェクトをすべて消して、MT〜D4の初期配置に戻します。参加者全員の画面に反映されます。', label: '初期状態に戻す' },
+  clear: { title: 'すべて削除', message: 'ロック中を含む盤面上のオブジェクトをすべて削除します。参加者全員の画面に反映されます。', label: 'すべて削除' },
 };
 
 export function RoomPage({ roomId }: { roomId: string }) {
@@ -30,13 +30,15 @@ export function RoomPage({ roomId }: { roomId: string }) {
   const [showSettings, setShowSettings] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [panelOpen, setPanelOpen] = useState(true);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   /** フリーハンドの描きかけの線（確定前は自分の画面にだけ表示） */
   const [draft, setDraft] = useState<{ id: string; strokes: [number, number][][] }>({ id: '', strokes: [] });
 
   const selected = r.objects.find((o) => o.id === selectedId) ?? null;
   const drawTarget =
-    selected && selected.type === 'drawing' && (selected.props.paths ?? []).length === 0 && !readOnly ? selected : null;
+    selected && selected.type === 'drawing' && (selected.props.paths ?? []).length === 0 && !readOnly && !selected.locked ? selected : null;
   const draftStrokes = drawTarget && draft.id === drawTarget.id ? draft.strokes : [];
 
   useEffect(() => {
@@ -50,13 +52,17 @@ export function RoomPage({ roomId }: { roomId: string }) {
       if (t.closest('input, textarea, select, [contenteditable]')) return;
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId && !readOnly) {
         e.preventDefault();
+        if (r.objects.find((o) => o.id === selectedId)?.locked) {
+          push('ロック中のオブジェクトは削除できません', 'error');
+          return;
+        }
         r.deleteObjects([selectedId]);
         setSelectedId(null);
       } else if (e.key === 'Escape') setSelectedId(null);
     };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
-  }, [selectedId, readOnly, r]);
+  }, [selectedId, readOnly, r, push]);
 
   if (r.loadState === 'loading') return <CenterMessage>読み込み中…</CenterMessage>;
   if (r.loadState === 'notfound')
@@ -164,7 +170,12 @@ export function RoomPage({ roomId }: { roomId: string }) {
     <div className="room">
       <header className="topbar">
         <a href="/" className="brand" title="トップへ">ギミック共有ボード</a>
-        <h1 className="room-name" title={room.name}>{room.name}</h1>
+        <div className="room-title">
+          <h1 className="room-name" title={room.name}>{room.name}</h1>
+          {room.title && (
+            <span className="snap-title" title={`表示中の保存データ：${room.title}`}>📄 {room.title}</span>
+          )}
+        </div>
         <button className="btn primary" onClick={copyUrl} title="このルームのURLをコピーして、参加者に共有します">
           🔗 URLをコピー
         </button>
@@ -240,13 +251,26 @@ export function RoomPage({ roomId }: { roomId: string }) {
             </section>
 
             <section className={selected ? 'selected-box' : ''}>
-              <h3>選択中のオブジェクト</h3>
+              <div className="sec-head">
+                <h3>選択中のオブジェクト</h3>
+                {selected && (
+                  <button
+                    className={`lock-btn ${selected.locked ? 'on' : ''}`}
+                    aria-pressed={selected.locked}
+                    disabled={readOnly}
+                    onClick={() => r.updateObject(selected.id, { locked: !selected.locked })}
+                    title={selected.locked ? 'ロックを解除して、移動・編集できるようにします' : 'ロックすると、移動・編集・削除ができなくなります（選択は可能）'}
+                  >
+                    {selected.locked ? '🔒 ロック中' : '🔓 ロック'}
+                  </button>
+                )}
+              </div>
               {selected ? (
                 <SelectedEditor
                   key={selected.id}
                   obj={selected}
                   others={r.objects.filter((o) => o.id !== selected.id)}
-                  disabled={readOnly}
+                  disabled={readOnly || selected.locked}
                   drafting={!!drawTarget}
                   draftCount={draftStrokes.length}
                   onFinishDrawing={finishDrawing}
@@ -260,6 +284,14 @@ export function RoomPage({ roomId }: { roomId: string }) {
               ) : (
                 <p className="muted small">盤面のオブジェクトをクリックすると、名前・種類・色などを変更できます。</p>
               )}
+            </section>
+
+            <section>
+              <h3>保存</h3>
+              <div className="row">
+                <button className="btn" onClick={() => setSaveOpen(true)} title="背景画像とオブジェクトの配置を、名前を付けて保存します">💾 名前を付けて保存</button>
+                <button className="btn" onClick={() => setListOpen(true)} title="保存したデータを一覧から選んで表示します">📂 保存一覧</button>
+              </div>
             </section>
 
             <section>
@@ -322,6 +354,38 @@ export function RoomPage({ roomId }: { roomId: string }) {
         />
       )}
 
+      {saveOpen && (
+        <SaveDialog
+          defaultName={room.title ?? ''}
+          list={r.listSnapshots}
+          onClose={() => setSaveOpen(false)}
+          onSave={async (name) => {
+            await r.saveSnapshot(name);
+            push(`「${name}」を保存しました`);
+            setSaveOpen(false);
+          }}
+        />
+      )}
+
+      {listOpen && (
+        <SnapshotListDialog
+          currentTitle={room.title}
+          readOnly={readOnly}
+          list={r.listSnapshots}
+          onClose={() => setListOpen(false)}
+          onDelete={async (id, name) => {
+            await r.deleteSnapshot(id);
+            push(`「${name}」を削除しました`);
+          }}
+          onOpen={async (id, name) => {
+            await r.restoreSnapshot(id);
+            setSelectedId(null);
+            setListOpen(false);
+            push(`「${name}」を表示しました`);
+          }}
+        />
+      )}
+
       {confirmReset && (
         <ConfirmDialog
           title={RESET_TEXT[confirmReset].title}
@@ -339,6 +403,152 @@ export function RoomPage({ roomId }: { roomId: string }) {
 
       <Toasts items={toasts} />
     </div>
+  );
+}
+
+function formatDate(iso: string) {
+  const d = new Date(iso);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function SaveDialog(p: {
+  defaultName: string;
+  list(): Promise<SnapshotSummary[]>;
+  onClose(): void;
+  onSave(name: string): Promise<void>;
+}) {
+  const [name, setName] = useState(p.defaultName);
+  const [existing, setExisting] = useState<SnapshotSummary[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    p.list().then(setExisting).catch(() => {});
+  }, [p.list]);
+  const trimmed = name.trim();
+  const dup = existing.some((x) => x.name === trimmed);
+  return (
+    <Modal title="名前を付けて保存" onClose={p.onClose}>
+      <form
+        className="form"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!trimmed) return;
+          setBusy(true);
+          setError('');
+          try {
+            await p.onSave(trimmed);
+          } catch (err) {
+            setError(`保存できませんでした：${errorMessage(err)}`);
+            setBusy(false);
+          }
+        }}
+      >
+        <p className="muted small" style={{ margin: 0 }}>今の背景画像とオブジェクトの配置を保存します。保存したデータは、このルームの参加者全員が一覧から呼び出せます。</p>
+        <label>
+          保存名
+          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} autoFocus placeholder="例：P3 散開 → 頭割り" list="snapshot-names" />
+          <datalist id="snapshot-names">
+            {existing.map((x) => <option key={x.id} value={x.name} />)}
+          </datalist>
+        </label>
+        {dup && <div className="warn small">同じ名前の保存データがあります。保存すると上書きされます。</div>}
+        {error && <div className="form-error">{error}</div>}
+        <div className="modal-actions">
+          <button type="button" className="btn" onClick={p.onClose}>キャンセル</button>
+          <button type="submit" className="btn primary" disabled={!trimmed || busy}>
+            {busy ? '保存中…' : dup ? '上書き保存' : '保存'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function SnapshotListDialog(p: {
+  currentTitle: string | null;
+  readOnly: boolean;
+  list(): Promise<SnapshotSummary[]>;
+  onClose(): void;
+  onOpen(id: string, name: string): Promise<void>;
+  onDelete(id: string, name: string): Promise<void>;
+}) {
+  const [items, setItems] = useState<SnapshotSummary[] | null>(null);
+  const [error, setError] = useState('');
+  const [confirm, setConfirm] = useState<{ kind: 'open' | 'delete'; item: SnapshotSummary } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => {
+    p.list()
+      .then(setItems)
+      .catch((e) => setError(`一覧を読み込めませんでした：${errorMessage(e)}`));
+  }, [p.list]);
+  useEffect(load, [load]);
+
+  if (confirm) {
+    const { kind, item } = confirm;
+    return (
+      <ConfirmDialog
+        title={kind === 'open' ? `「${item.name}」を表示` : `「${item.name}」を削除`}
+        message={
+          kind === 'open'
+            ? '今の盤面（背景画像とオブジェクト）が、この保存データの内容に置き換わります。参加者全員の画面に反映されます。今の盤面を残したい場合は、先に保存してください。'
+            : 'この保存データを削除します。元に戻せません。今の盤面には影響しません。'
+        }
+        confirmLabel={busy ? '処理中…' : kind === 'open' ? '表示する' : '削除する'}
+        danger={kind === 'delete'}
+        onCancel={() => setConfirm(null)}
+        onConfirm={async () => {
+          if (busy) return;
+          setBusy(true);
+          try {
+            if (kind === 'open') await p.onOpen(item.id, item.name);
+            else {
+              await p.onDelete(item.id, item.name);
+              setConfirm(null);
+              load();
+            }
+          } catch (e) {
+            setError(`${kind === 'open' ? '読み込み' : '削除'}に失敗しました：${errorMessage(e)}`);
+            setConfirm(null);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+    );
+  }
+
+  return (
+    <Modal title="保存一覧" onClose={p.onClose}>
+      {error && <div className="form-error">{error}</div>}
+      {!items && !error && <p className="muted">読み込み中…</p>}
+      {items && items.length === 0 && <p className="muted">まだ保存データがありません。「💾 名前を付けて保存」から保存できます。</p>}
+      {items && items.length > 0 && (
+        <ul className="snap-list">
+          {items.map((it) => (
+            <li key={it.id} className={it.name === p.currentTitle ? 'current' : ''}>
+              <button
+                className="snap-open"
+                disabled={p.readOnly}
+                onClick={() => setConfirm({ kind: 'open', item: it })}
+                title={p.readOnly ? '閲覧のみモードでは読み込めません' : 'この内容を盤面に表示します'}
+              >
+                <span className="snap-name">{it.name}{it.name === p.currentTitle && <em>表示中</em>}</span>
+                <span className="muted small">
+                  {formatDate(it.updatedAt)}・オブジェクト {it.count}個{it.hasBg ? '・背景あり' : ''}
+                </span>
+              </button>
+              <button className="btn icon" onClick={() => setConfirm({ kind: 'delete', item: it })} title="この保存データを削除" aria-label={`${it.name}を削除`}>
+                🗑
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="modal-actions">
+        <button className="btn" onClick={p.onClose}>閉じる</button>
+      </div>
+    </Modal>
   );
 }
 

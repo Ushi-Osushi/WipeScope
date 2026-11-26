@@ -72,6 +72,7 @@ export function baseObject(partial: Partial<BoardObject> & Pick<BoardObject, 'ty
     w: 0.2,
     h: 0.2,
     props: {},
+    locked: false,
     ...partial,
   };
 }
@@ -120,6 +121,7 @@ export function normalizeObject(o: Partial<BoardObject> & Pick<BoardObject, 'id'
 }
 
 export const MAX_OBJECTS = 200;
+export const MAX_SNAPSHOTS = 50;
 export const MAX_DRAW_POINTS = 4000;
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];

@@ -151,9 +151,13 @@ export function useRoom(roomId: string, myName: string | null, onError: (msg: st
         case 'room':
           patchRoomLocal(e.patch);
           break;
+        case 'reload':
+          draggingRef.current = null;
+          reload().catch((err) => onErrorRef.current(`再読み込みに失敗しました：${errorMessage(err)}`));
+          break;
       }
     },
-    [markRemoteDrag, patchRoomLocal, setObjects],
+    [markRemoteDrag, patchRoomLocal, reload, setObjects],
   );
 
   // ---- 接続 ----
@@ -279,7 +283,7 @@ export function useRoom(roomId: string, myName: string | null, onError: (msg: st
       if (mode === 'clear') next = [];
       else if (mode === 'initial') next = defaultPlayers();
       else {
-        const players = objsRef.current.filter((o) => o.type === 'player');
+        const players = objsRef.current.filter((o) => o.type === 'player' && !o.locked); // ロック中は動かさない
         const n = Math.max(players.length, 1);
         const pos = new Map(players.map((p, i) => [p.id, ringPosition(i, n)]));
         next = objsRef.current.map((o) => (pos.has(o.id) ? { ...o, ...pos.get(o.id)! } : o));
@@ -289,6 +293,7 @@ export function useRoom(roomId: string, myName: string | null, onError: (msg: st
       setObjects(() => next);
       send({ t: 'replace', objs: next });
       void enqueue('リセット', () => backend.replaceObjects(roomId, next));
+      if (mode !== 'positions' && roomRef.current?.title) updateRoomRef.current?.({ title: null });
     },
     [enqueue, roomId, setObjects],
   );
@@ -301,6 +306,48 @@ export function useRoom(roomId: string, myName: string | null, onError: (msg: st
       return enqueue(label, () => backend.updateRoom(roomId, patch));
     },
     [enqueue, patchRoomLocal, roomId],
+  );
+  const updateRoomRef = useRef<typeof updateRoom>();
+  updateRoomRef.current = updateRoom;
+
+  // ---- 保存データ（名前を付けて保存・読み込み） ----
+  const listSnapshots = useCallback(() => backend.listSnapshots(roomId), [roomId]);
+  const deleteSnapshot = useCallback((id: string) => backend.deleteSnapshot(roomId, id), [roomId]);
+
+  /** 今の背景画像とオブジェクトを名前を付けて保存（同じ名前は上書き） */
+  const saveSnapshot = useCallback(
+    async (name: string) => {
+      const r = roomRef.current;
+      if (!r) return;
+      await backend.saveSnapshot(roomId, name, {
+        bgUrl: r.bgUrl,
+        bgWidth: r.bgWidth,
+        bgHeight: r.bgHeight,
+        objects: objsRef.current,
+      });
+      await updateRoom({ title: name }, 'タイトルの保存');
+    },
+    [roomId, updateRoom],
+  );
+
+  /** 保存データを盤面に読み込む（参加者全員の画面が切り替わる） */
+  const restoreSnapshot = useCallback(
+    async (id: string) => {
+      const snap = await backend.getSnapshot(roomId, id);
+      if (!snap) throw new Error('保存データが見つかりません（削除された可能性があります）');
+      const objs = snap.objects.map((o) => normalizeObject(o));
+      const patch: RoomPatch = { bgUrl: snap.bgUrl, bgWidth: snap.bgWidth, bgHeight: snap.bgHeight, title: snap.name };
+      draggingRef.current = null;
+      pendingPersist.current.clear();
+      setObjects(() => objs);
+      patchRoomLocal(patch);
+      await enqueue('保存データの読み込み', async () => {
+        await backend.replaceObjects(roomId, objs);
+        await backend.updateRoom(roomId, patch);
+      });
+      send({ t: 'reload' }); // 他の参加者には保存後の最新状態を読み直してもらう
+    },
+    [enqueue, patchRoomLocal, roomId, setObjects],
   );
 
   const setBackground = useCallback(
@@ -332,6 +379,10 @@ export function useRoom(roomId: string, myName: string | null, onError: (msg: st
     resetBoard,
     updateRoom,
     setBackground,
+    listSnapshots,
+    saveSnapshot,
+    restoreSnapshot,
+    deleteSnapshot,
   };
 }
 

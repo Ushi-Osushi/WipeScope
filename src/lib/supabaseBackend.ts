@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient, type RealtimeChannel } from '@supabase/supabase-js';
-import type { Backend, BoardObject, Participant, Room } from './types';
+import type { Backend, BoardObject, Participant, Room, Snapshot, SnapshotSummary } from './types';
 
 const BUCKET = 'backgrounds';
 
@@ -65,6 +65,22 @@ export function createSupabaseBackend(url: string, key: string): Backend {
       });
       if (error) throw new Error(`画像アップロード: ${error.message}`);
       return sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+    },
+
+    async listSnapshots(roomId) {
+      return (await rpc<SnapshotSummary[] | null>('list_snapshots', { p_room_id: roomId })) ?? [];
+    },
+
+    async saveSnapshot(roomId, name, data) {
+      await rpc('save_snapshot', { p_room_id: roomId, p_name: name, p_data: data });
+    },
+
+    async getSnapshot(roomId, id) {
+      return await rpc<Snapshot | null>('get_snapshot', { p_room_id: roomId, p_id: id });
+    },
+
+    async deleteSnapshot(roomId, id) {
+      await rpc('delete_snapshot', { p_room_id: roomId, p_id: id });
     },
 
     connect(roomId, me, h) {

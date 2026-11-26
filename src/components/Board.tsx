@@ -77,7 +77,7 @@ export function Board(p: Props) {
   const startMove = (e: React.PointerEvent, o: BoardObject) => {
     e.stopPropagation();
     p.onSelect(o.id);
-    if (p.readOnly || e.button !== 0) return;
+    if (p.readOnly || o.locked || e.button !== 0) return; // ロック中は選択のみ
     const pos = toBoard(e.clientX, e.clientY);
     drag.current = { kind: 'move', id: o.id, pid: e.pointerId, dx: o.x * W - pos.x, dy: o.y * H - pos.y };
     capture(e);
@@ -86,7 +86,7 @@ export function Board(p: Props) {
 
   const startResize = (e: React.PointerEvent, o: BoardObject, hx: number, hy: number) => {
     e.stopPropagation();
-    if (p.readOnly || e.button !== 0) return;
+    if (p.readOnly || o.locked || e.button !== 0) return;
     drag.current = {
       kind: 'resize', id: o.id, pid: e.pointerId, hx, hy,
       cx: o.x * W, cy: o.y * H, bw: o.w * o.size * W, bh: o.h * o.size * W, rot: o.rotation, size: o.size,
@@ -97,7 +97,7 @@ export function Board(p: Props) {
 
   const startRotate = (e: React.PointerEvent, o: BoardObject) => {
     e.stopPropagation();
-    if (p.readOnly || e.button !== 0) return;
+    if (p.readOnly || o.locked || e.button !== 0) return;
     drag.current = { kind: 'rotate', id: o.id, pid: e.pointerId, cx: o.x * W, cy: o.y * H };
     capture(e);
     setActiveId(o.id);
@@ -219,7 +219,7 @@ export function Board(p: Props) {
         return (
           <g
             key={o.id}
-            className={`piece ${activeId === o.id ? 'dragging' : ''} ${p.remoteDragIds.has(o.id) ? 'remote' : ''}`}
+            className={`piece ${activeId === o.id ? 'dragging' : ''} ${p.remoteDragIds.has(o.id) ? 'remote' : ''} ${o.locked ? 'locked' : ''}`}
             style={{ transform: `translate(${o.x * W}px, ${o.y * H}px)${rot}` }}
             opacity={o.opacity}
             onPointerDown={(e) => startMove(e, o)}
@@ -238,7 +238,7 @@ export function Board(p: Props) {
           o={selected}
           H={H}
           ppu={ppu}
-          readOnly={p.readOnly}
+          readOnly={p.readOnly || selected.locked}
           onResize={(e, hx, hy) => startResize(e, selected, hx, hy)}
           onRotate={(e) => startRotate(e, selected)}
         />
@@ -329,18 +329,28 @@ function BoxHandles(p: {
 function Shape({ o, unit, selected }: { o: BoardObject; unit: number; selected: boolean }) {
   if (o.type === 'aoe') return <AoeShape o={o} />;
   if (o.type === 'drawing') return <DrawingShape o={o} unit={unit} />;
+  const ringR = (o.type === 'waymark' ? 34 * 1.35 : o.type === 'enemy' ? 48 * 1.2 : 28 * 1.3) * unit * o.size;
+  return (
+    <>
+      <PieceShape o={o} unit={unit} />
+      {selected && <SelectRing r={ringR} locked={o.locked} />}
+      {selected && o.locked && <LockBadge x={ringR * 0.75} y={-ringR * 0.75} size={ringR * 0.5} rotation={0} />}
+    </>
+  );
+}
+
+function PieceShape({ o, unit }: { o: BoardObject; unit: number }) {
   if (o.type === 'waymark') {
     const r = 34 * unit * o.size;
     const isSquare = /^[0-9]$/.test(o.label);
     return (
       <>
-        {selected && <SelectRing r={r * 1.35} />}
         {isSquare ? (
           <rect x={-r} y={-r} width={r * 2} height={r * 2} rx={r * 0.12} fill={`${o.color}40`} stroke={o.color} strokeWidth={r * 0.14} />
         ) : (
           <circle r={r} fill={`${o.color}40`} stroke={o.color} strokeWidth={r * 0.14} />
         )}
-        <Label text={o.label} size={r * 1.05} color={o.color} />
+        <WaymarkLabel id={o.id} text={o.label} size={r * 1.05} color={o.color} />
       </>
     );
   }
@@ -348,7 +358,6 @@ function Shape({ o, unit, selected }: { o: BoardObject; unit: number; selected: 
     const r = 48 * unit * o.size;
     return (
       <>
-        {selected && <SelectRing r={r * 1.2} />}
         <circle r={r} fill={o.color} fillOpacity={0.85} stroke="#000" strokeOpacity={0.6} strokeWidth={r * 0.08} />
         <circle r={r * 0.82} fill="none" stroke="#fff" strokeOpacity={0.5} strokeWidth={r * 0.05} />
         <Label text={o.label} size={fitSize(o.label, r)} />
@@ -358,7 +367,6 @@ function Shape({ o, unit, selected }: { o: BoardObject; unit: number; selected: 
   const r = 28 * unit * o.size;
   return (
     <>
-      {selected && <SelectRing r={r * 1.3} />}
       <circle r={r} fill={o.color} stroke="#0b0d12" strokeWidth={r * 0.12} />
       <circle r={r * 0.88} fill="none" stroke="#ffffff" strokeOpacity={0.35} strokeWidth={r * 0.06} />
       <Label text={o.label} size={fitSize(o.label, r)} />
@@ -457,6 +465,50 @@ function Label({ text, size, color = '#fff' }: { text: string; size: number; col
   );
 }
 
-function SelectRing({ r }: { r: number }) {
-  return <circle r={r} fill="none" stroke="#ffd84d" strokeWidth={Math.max(3, r * 0.1)} strokeDasharray={`${r * 0.35} ${r * 0.2}`} />;
+function SelectRing({ r, locked }: { r: number; locked: boolean }) {
+  return (
+    <circle r={r} fill="none" stroke={locked ? '#9aa1ad' : '#ffd84d'} strokeWidth={Math.max(3, r * 0.1)}
+      strokeDasharray={`${r * 0.35} ${r * 0.2}`} pointerEvents="none" />
+  );
+}
+
+/** ロック中の目印 */
+function LockBadge({ x, y, size, rotation }: { x: number; y: number; size: number; rotation: number }) {
+  return (
+    <g transform={`translate(${x} ${y}) rotate(${rotation})`} pointerEvents="none">
+      <circle r={size * 0.75} fill="#20242d" stroke="#9aa1ad" strokeWidth={size * 0.08} />
+      <text textAnchor="middle" dominantBaseline="central" fontSize={size * 0.8}>🔒</text>
+    </g>
+  );
+}
+
+/** フィールドマーカーの文字：白文字＋マーカー色の縁取り＋全方向に同じ色の光彩 */
+function WaymarkLabel({ id, text, size, color }: { id: string; text: string; size: number; color: string }) {
+  const fid = `wm-glow-${id}`;
+  return (
+    <>
+      <defs>
+        <filter id={fid} x="-50%" y="-50%" width="200%" height="200%">
+          <feDropShadow dx={0} dy={0} stdDeviation={size * 0.08} floodColor={color} floodOpacity={1} />
+          <feDropShadow dx={0} dy={0} stdDeviation={size * 0.16} floodColor={color} floodOpacity={0.9} />
+        </filter>
+      </defs>
+      <text
+        textAnchor="middle"
+        dominantBaseline="central"
+        fontSize={size}
+        fontWeight={800}
+        fill="#ffffff"
+        stroke={color}
+        strokeWidth={size * 0.09}
+        strokeLinejoin="round"
+        paintOrder="stroke"
+        filter={`url(#${fid})`}
+        pointerEvents="none"
+        style={{ userSelect: 'none' }}
+      >
+        {text}
+      </text>
+    </>
+  );
 }

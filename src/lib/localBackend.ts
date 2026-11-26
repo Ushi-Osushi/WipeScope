@@ -1,11 +1,13 @@
-import type { Backend, BoardObject, Participant, Room } from './types';
+import { MAX_SNAPSHOTS } from './defaults';
+import type { Backend, BoardObject, Participant, Room, Snapshot } from './types';
+import { shortId } from './util';
 
 /**
  * ローカルデモモード（Supabase未設定時）。
  * データは localStorage、同期は BroadcastChannel で「同じブラウザのタブ間」だけで行う。
  * 動作確認用であり、他のPCとは共有できない。
  */
-type Stored = { room: Room; objects: BoardObject[] };
+type Stored = { room: Room; objects: BoardObject[]; snapshots?: (Snapshot & { updatedAt: string })[] };
 const key = (id: string) => `gsb:room:${id}`;
 
 function read(id: string): Stored | null {
@@ -32,13 +34,44 @@ export function createLocalBackend(): Backend {
 
     async createRoom(id, name, objs) {
       write(id, {
-        room: { id, name, bgUrl: null, bgWidth: null, bgHeight: null, createdAt: new Date().toISOString() },
+        room: { id, name, bgUrl: null, bgWidth: null, bgHeight: null, title: null, createdAt: new Date().toISOString() },
         objects: objs,
       });
     },
 
     async loadRoom(id) {
-      return read(id);
+      const s = read(id);
+      return s ? { room: s.room, objects: s.objects } : null;
+    },
+
+    async listSnapshots(roomId) {
+      const s = read(roomId);
+      return (s?.snapshots ?? [])
+        .map((x) => ({ id: x.id, name: x.name, updatedAt: x.updatedAt, count: x.objects.length, hasBg: !!x.bgUrl }))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    },
+
+    async saveSnapshot(roomId, name, data) {
+      mutate(roomId, (s) => {
+        const list = (s.snapshots ??= []);
+        const i = list.findIndex((x) => x.name === name);
+        const item = { id: i >= 0 ? list[i].id : shortId(), name, ...data, updatedAt: new Date().toISOString() };
+        if (i >= 0) list[i] = item;
+        else {
+          if (list.length >= MAX_SNAPSHOTS) throw new Error(`保存できるのは${MAX_SNAPSHOTS}件までです`);
+          list.push(item);
+        }
+      });
+    },
+
+    async getSnapshot(roomId, id) {
+      return read(roomId)?.snapshots?.find((x) => x.id === id) ?? null;
+    },
+
+    async deleteSnapshot(roomId, id) {
+      mutate(roomId, (s) => {
+        s.snapshots = (s.snapshots ?? []).filter((x) => x.id !== id);
+      });
     },
 
     async updateRoom(id, patch) {
