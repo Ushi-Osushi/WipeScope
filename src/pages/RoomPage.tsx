@@ -25,11 +25,13 @@ export function RoomPage({ roomId }: { roomId: string }) {
   const r = useRoom(roomId, myName, onError);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [readOnly, setReadOnly] = useState(false);
+  const [readOnly, setReadOnly] = useState(true); // 初期状態は誤操作防止のため「閲覧のみ」
   const [confirmReset, setConfirmReset] = useState<ResetMode | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const isNarrow = typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches;
   const [panelOpen, setPanelOpen] = useState(true);
+  const [leftOpen, setLeftOpen] = useState(!isNarrow); // スマホでは盤面を広く見せるため左メニューは閉じておく
   const [saveOpen, setSaveOpen] = useState(false);
   const [listOpen, setListOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -197,7 +199,57 @@ export function RoomPage({ roomId }: { roomId: string }) {
       )}
       {r.status === 'offline' && <div className="offline-banner">サーバーとの接続が切れています。自動で再接続を試みています…</div>}
 
-      <div className={`workspace ${panelOpen ? '' : 'panel-closed'}`}>
+      <div className={`workspace ${panelOpen ? '' : 'panel-closed'} ${leftOpen ? '' : 'left-closed'}`}>
+        <aside className="panel panel-left">
+          <button className="panel-toggle" onClick={() => setLeftOpen((v) => !v)} title={leftOpen ? '左メニューを閉じる' : '左メニューを開く'}>
+            <span className="pt-arrow">{leftOpen ? '‹' : '›'}</span>
+            <span className="pt-label">設定</span>
+          </button>
+          <div className="panel-body">
+            <section>
+              <h3>操作モード</h3>
+              <div className="segmented">
+                <button className={!readOnly ? 'on' : ''} onClick={() => setReadOnly(false)} title="駒をドラッグして動かせます">✋ 移動</button>
+                <button className={readOnly ? 'on' : ''} onClick={() => setReadOnly(true)} title="誤って駒を動かさないようにロックします">🔒 閲覧のみ</button>
+              </div>
+              {readOnly && <p className="muted small mode-hint">編集するときは「✋ 移動」に切り替えてください。</p>}
+            </section>
+
+            <section>
+              <h3>保存</h3>
+              <div className="col">
+                <button className="btn" disabled={readOnly} onClick={() => setSaveOpen(true)} title="背景画像とオブジェクトの配置を、名前を付けて保存します">💾 名前を付けて保存</button>
+                <button className="btn" disabled={readOnly} onClick={() => setListOpen(true)} title="保存したデータを一覧から選んで表示します">📂 保存一覧</button>
+              </div>
+            </section>
+
+            <section>
+              <h3>背景画像</h3>
+              <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={onPickFile} />
+              <div className="row">
+                <button className="btn" onClick={() => fileRef.current?.click()} disabled={uploading || readOnly} title="PNG / JPEG / WebP、5MBまで">
+                  {uploading ? 'アップロード中…' : '🖼 画像を選択'}
+                </button>
+                {room.bgUrl && (
+                  <button className="btn" disabled={readOnly} onClick={() => r.updateRoom({ bgUrl: null, bgWidth: null, bgHeight: null }, '背景の削除')}>
+                    背景を外す
+                  </button>
+                )}
+              </div>
+              <p className="muted small">PNG・JPEG・WebP（5MBまで）</p>
+            </section>
+
+            <section>
+              <h3>リセット</h3>
+              <div className="col">
+                <button className="btn" disabled={readOnly} onClick={() => setConfirmReset('positions')}>駒の位置をリセット</button>
+                <button className="btn" disabled={readOnly} onClick={() => setConfirmReset('initial')}>初期状態に戻す</button>
+                <button className="btn danger-outline" disabled={readOnly} onClick={() => setConfirmReset('clear')}>すべて削除</button>
+              </div>
+            </section>
+          </div>
+        </aside>
+
         <main className="board-wrap">
           <Board
             room={room}
@@ -215,19 +267,12 @@ export function RoomPage({ roomId }: { roomId: string }) {
           />
         </main>
 
-        <aside className="panel">
-          <button className="panel-toggle" onClick={() => setPanelOpen((v) => !v)} title={panelOpen ? 'パネルを閉じる' : 'パネルを開く'}>
-            {panelOpen ? '›' : '‹'}
+        <aside className="panel panel-right">
+          <button className="panel-toggle" onClick={() => setPanelOpen((v) => !v)} title={panelOpen ? '右メニューを閉じる' : '右メニューを開く'}>
+            <span className="pt-arrow">{panelOpen ? '›' : '‹'}</span>
+            <span className="pt-label">編集</span>
           </button>
           <div className="panel-body">
-            <section>
-              <h3>操作モード</h3>
-              <div className="segmented">
-                <button className={!readOnly ? 'on' : ''} onClick={() => setReadOnly(false)} title="駒をドラッグして動かせます">✋ 移動</button>
-                <button className={readOnly ? 'on' : ''} onClick={() => setReadOnly(true)} title="誤って駒を動かさないようにロックします">🔒 閲覧のみ</button>
-              </div>
-            </section>
-
             <section>
               <h3>追加</h3>
               <button className="btn wide" onClick={addObject} disabled={readOnly} title="盤面中央に追加します。種類は「選択中のオブジェクト」で変更できます">
@@ -284,39 +329,6 @@ export function RoomPage({ roomId }: { roomId: string }) {
               ) : (
                 <p className="muted small">盤面のオブジェクトをクリックすると、名前・種類・色などを変更できます。</p>
               )}
-            </section>
-
-            <section>
-              <h3>保存</h3>
-              <div className="row">
-                <button className="btn" onClick={() => setSaveOpen(true)} title="背景画像とオブジェクトの配置を、名前を付けて保存します">💾 名前を付けて保存</button>
-                <button className="btn" onClick={() => setListOpen(true)} title="保存したデータを一覧から選んで表示します">📂 保存一覧</button>
-              </div>
-            </section>
-
-            <section>
-              <h3>背景画像</h3>
-              <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={onPickFile} />
-              <div className="row">
-                <button className="btn" onClick={() => fileRef.current?.click()} disabled={uploading || readOnly} title="PNG / JPEG / WebP、5MBまで">
-                  {uploading ? 'アップロード中…' : '🖼 画像を選択'}
-                </button>
-                {room.bgUrl && (
-                  <button className="btn" disabled={readOnly} onClick={() => r.updateRoom({ bgUrl: null, bgWidth: null, bgHeight: null }, '背景の削除')}>
-                    背景を外す
-                  </button>
-                )}
-              </div>
-              <p className="muted small">PNG・JPEG・WebP（5MBまで）</p>
-            </section>
-
-            <section>
-              <h3>リセット</h3>
-              <div className="col">
-                <button className="btn" disabled={readOnly} onClick={() => setConfirmReset('positions')}>駒の位置をリセット</button>
-                <button className="btn" disabled={readOnly} onClick={() => setConfirmReset('initial')}>初期状態に戻す</button>
-                <button className="btn danger-outline" disabled={readOnly} onClick={() => setConfirmReset('clear')}>すべて削除</button>
-              </div>
             </section>
 
             <section className="tips muted small">
