@@ -106,7 +106,7 @@ export function convertType(_obj: BoardObject, type: Exclude<ObjType, 'waymark'>
       return { ...common, label: `P${n}`, color: PALETTE[(n - 1) % PALETTE.length] };
     }
     case 'aoe':
-      return { ...common, label: '', color: '#ff7a33', opacity: 0.5, w: 0.2, h: 0.2, props: { shape: 'circle', inner: 0.5, angle: 90 } };
+      return { ...common, label: '', color: '#ff7a33', opacity: 0.5, w: 0.2, h: 0.2, props: { shape: 'circle', inner: 0.5, angle: 90, fanV: 2 } };
     case 'enemy':
       return { ...common, label: 'BOSS', color: '#7a2230' };
     case 'drawing':
@@ -114,10 +114,19 @@ export function convertType(_obj: BoardObject, type: Exclude<ObjType, 'waymark'>
   }
 }
 
+/**
+ * 古い形式の扇（中心が根元・最大360度）は「円＋角度」と同じなので、円に置き換える（見た目は変わらない）。
+ * 新しい扇は半円型（枠の下辺中央が根元・最大180度）で、props.fanV = 2 が付いている。
+ */
+export function migrateFan(o: BoardObject): BoardObject {
+  if (o.type !== 'aoe' || o.props.shape !== 'fan' || o.props.fanV === 2) return o;
+  return { ...o, props: { ...o.props, shape: 'circle', arc: Math.min(360, Math.max(1, o.props.angle ?? 90)) } };
+}
+
 /** 古いデータや欠けた項目を補う */
 export function normalizeObject(o: Partial<BoardObject> & Pick<BoardObject, 'id' | 'type'>): BoardObject {
   const b = baseObject({ type: o.type });
-  return { ...b, ...o, props: { ...(o.props ?? {}) } } as BoardObject;
+  return migrateFan({ ...b, ...o, props: { ...(o.props ?? {}) } } as BoardObject);
 }
 
 export const MAX_OBJECTS = 200;

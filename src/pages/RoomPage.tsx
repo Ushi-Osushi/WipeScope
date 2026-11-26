@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Board, W, boardSize } from '../components/Board';
+import { Board, W, boardSize, rotatePatch } from '../components/Board';
 import { ConfirmDialog, Modal, Toasts, useToasts } from '../components/ui';
 import { backend } from '../lib/backend';
 import { MAX_DRAW_POINTS, PALETTE, SHAPE_OPTIONS, TYPE_OPTIONS, WAYMARKS, baseObject, convertType } from '../lib/defaults';
 import type { AoeShape, BoardObject, ObjType, SnapshotSummary } from '../lib/types';
 import { useRoom, type ResetMode } from '../lib/useRoom';
-import { errorMessage, loadDisplayName, saveDisplayName } from '../lib/util';
+import { clamp01, errorMessage, loadDisplayName, saveDisplayName, shortId } from '../lib/util';
 
 const WAYMARK_POS: Record<string, { x: number; y: number }> = {
   A: { x: 0.5, y: 0.2 }, B: { x: 0.8, y: 0.5 }, C: { x: 0.5, y: 0.8 }, D: { x: 0.2, y: 0.5 },
@@ -47,11 +47,37 @@ export function RoomPage({ roomId }: { roomId: string }) {
     if (r.room) document.title = `${r.room.name} - ギミック共有ボード`;
   }, [r.room]);
 
-  // Delete / Backspace で削除、Esc で選択解除
+  // コピー用（Ctrl+C で覚えておき、Ctrl+V で貼り付け）
+  const clipboardRef = useRef<{ obj: BoardObject; count: number } | null>(null);
+  const duplicateRef = useRef<((src: BoardObject, offset?: number) => void) | null>(null);
+
+  // Delete / Backspace で削除、Esc で選択解除、Ctrl+C / Ctrl+V / Ctrl+D でコピー
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (t.closest('input, textarea, select, [contenteditable]')) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const sel = r.objects.find((o) => o.id === selectedId);
+      if (mod && !e.shiftKey && !e.altKey) {
+        const k = e.key.toLowerCase();
+        if (k === 'c' && sel) {
+          clipboardRef.current = { obj: sel, count: 0 };
+          push('コピーしました（Ctrl+V で貼り付け）');
+          return;
+        }
+        if (k === 'v' && clipboardRef.current && !readOnly) {
+          e.preventDefault();
+          const c = clipboardRef.current;
+          c.count += 1;
+          duplicateRef.current?.(c.obj, 0.03 * c.count);
+          return;
+        }
+        if (k === 'd' && sel && !readOnly) {
+          e.preventDefault(); // ブラウザのブックマーク追加を止める
+          duplicateRef.current?.(sel);
+          return;
+        }
+      }
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId && !readOnly) {
         e.preventDefault();
         if (r.objects.find((o) => o.id === selectedId)?.locked) {
@@ -95,6 +121,24 @@ export function RoomPage({ roomId }: { roomId: string }) {
       window.prompt('このURLをコピーして共有してください', url);
     }
   };
+
+  /** コピー：同じ内容で少しずらして複製（ロックは解除した状態で作る） */
+  const duplicate = (src: BoardObject, offset = 0.03) => {
+    const copy: BoardObject = {
+      ...src,
+      id: shortId(),
+      x: clamp01(src.x + offset),
+      y: clamp01(src.y + offset),
+      z: nextZ(r.objects),
+      locked: false,
+      props: JSON.parse(JSON.stringify(src.props)),
+    };
+    if (r.addObjects([copy])) {
+      setSelectedId(copy.id);
+      push('コピーしました');
+    }
+  };
+  duplicateRef.current = duplicate;
 
   /** ＋オブジェクトを追加：まずプレイヤー駒として追加し、種類はパネルで変更する */
   const addObject = () => {
@@ -321,6 +365,9 @@ export function RoomPage({ roomId }: { roomId: string }) {
                   onFinishDrawing={finishDrawing}
                   onUndoStroke={() => drawTarget && setDraft({ id: drawTarget.id, strokes: draftStrokes.slice(0, -1) })}
                   onChange={(patch) => r.updateObject(selected.id, patch)}
+                  onRotate={(deg) => r.updateObject(selected.id, rotatePatch(selected, deg, boardSize(room).H))}
+                  onCopy={() => duplicate(selected)}
+                  copyDisabled={readOnly}
                   onDelete={() => {
                     r.deleteObjects([selected.id]);
                     setSelectedId(null);
@@ -335,6 +382,7 @@ export function RoomPage({ roomId }: { roomId: string }) {
               <div>・オブジェクトはドラッグで移動できます</div>
               <div>・Delete キーで選択中の駒を削除</div>
               <div>・Esc キーで選択解除</div>
+              <div>・Ctrl+D（または Ctrl+C → Ctrl+V）でコピー</div>
             </section>
           </div>
         </aside>
@@ -579,7 +627,10 @@ function SelectedEditor(p: {
   onFinishDrawing(): void;
   onUndoStroke(): void;
   onChange(patch: Partial<BoardObject>): void;
+  onRotate(deg: number): void;
   onDelete(): void;
+  onCopy(): void;
+  copyDisabled: boolean;
 }) {
   const o = p.obj;
   const setProps = (patch: Partial<BoardObject['props']>) => p.onChange({ props: { ...o.props, ...patch } });
@@ -618,7 +669,16 @@ function SelectedEditor(p: {
         <>
           <label>
             形
-            <select value={shape} disabled={p.disabled} onChange={(e) => setProps({ shape: e.target.value as AoeShape })}>
+            <select
+              value={shape}
+              disabled={p.disabled}
+              onChange={(e) => {
+                const next = e.target.value as AoeShape;
+                setProps(next === 'fan'
+                  ? { shape: next, fanV: 2, angle: Math.min(180, o.props.angle ?? 90) }
+                  : { shape: next });
+              }}
+            >
               {SHAPE_OPTIONS.map((t) => (
                 <option key={t.value} value={t.value}>{t.label}</option>
               ))}
@@ -629,11 +689,18 @@ function SelectedEditor(p: {
               value={Math.round((o.props.inner ?? 0.5) * 100)} disabled={p.disabled}
               onChange={(v) => setProps({ inner: v / 100 })} />
           )}
+          {shape === 'circle' && (
+            <Slider label="円の角度" unit="°" min={1} max={360} step={1}
+              value={Math.round(o.props.arc ?? 360)} disabled={p.disabled}
+              onChange={(v) => setProps({ arc: v })} />
+          )}
           {shape === 'fan' && (
-            <Slider label="扇の角度" unit="°" min={5} max={360} step={1}
-              value={Math.round(o.props.angle ?? 90)} disabled={p.disabled}
+            <Slider label="扇の角度" unit="°" min={1} max={180} step={1}
+              value={Math.round(Math.min(180, o.props.angle ?? 90))} disabled={p.disabled}
               onChange={(v) => setProps({ angle: v })} />
           )}
+          {shape === 'fan' && <p className="muted small hint">扇は枠の下辺中央（●）が根元です。拡大・回転しても根元の位置は変わりません。</p>}
+          {shape === 'circle' && (o.props.arc ?? 360) < 360 && <p className="muted small hint">角度付きの円は中心が根元です。</p>}
         </>
       )}
 
@@ -653,7 +720,7 @@ function SelectedEditor(p: {
       {(o.type === 'aoe' || (o.type === 'drawing' && !p.drafting)) && (
         <>
           <Slider label="向き" unit="°" min={0} max={359} step={1} value={Math.round(o.rotation)} disabled={p.disabled}
-            onChange={(v) => p.onChange({ rotation: v })} />
+            onChange={(v) => p.onRotate(v)} />
           <p className="muted small hint">枠の□をドラッグで拡大縮小（上下・左右・斜め）、○で回転できます。</p>
         </>
       )}
@@ -682,7 +749,14 @@ function SelectedEditor(p: {
       <Slider label="透過度" unit="%" min={0} max={100} step={1} value={transparency} disabled={p.disabled}
         onChange={(v) => p.onChange({ opacity: Math.round((1 - v / 100) * 100) / 100 })} />
 
-      <button className="btn danger-outline" onClick={p.onDelete} disabled={p.disabled}>🗑 このオブジェクトを削除</button>
+      <div className="row">
+        <button className="btn" onClick={p.onCopy} disabled={p.copyDisabled} title="同じオブジェクトを少しずらして複製します（Ctrl+D、または Ctrl+C → Ctrl+V）">
+          📋 コピー
+        </button>
+        <button className="btn danger-outline" onClick={p.onDelete} disabled={p.disabled} title="このオブジェクトを削除（Delete キー）">
+          🗑 削除
+        </button>
+      </div>
     </div>
   );
 }

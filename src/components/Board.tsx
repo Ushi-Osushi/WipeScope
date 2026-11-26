@@ -16,10 +16,22 @@ export function boardSize(room: Room) {
 export const isBoxType = (o: BoardObject) => o.type === 'aoe' || o.type === 'drawing';
 
 type Pt = [number, number];
+/**
+ * 拡大縮小の基準
+ * center = 中心を固定（円・ドーナツ）／ apex = 扇の根元（下辺中央）を固定／ edge = つかんだ辺の反対側を固定
+ */
+type ResizeMode = 'center' | 'apex' | 'edge';
+function resizeMode(o: BoardObject): ResizeMode {
+  if (o.type !== 'aoe') return 'edge';
+  const shape = o.props.shape ?? 'circle';
+  if (shape === 'fan') return 'apex';
+  if (shape === 'circle' || shape === 'donut') return 'center';
+  return 'edge';
+}
 type Drag =
   | { kind: 'move'; id: string; pid: number; dx: number; dy: number }
-  | { kind: 'resize'; id: string; pid: number; hx: number; hy: number; cx: number; cy: number; bw: number; bh: number; rot: number; size: number }
-  | { kind: 'rotate'; id: string; pid: number; cx: number; cy: number }
+  | { kind: 'resize'; id: string; pid: number; hx: number; hy: number; cx: number; cy: number; bw: number; bh: number; rot: number; size: number; mode: ResizeMode }
+  | { kind: 'rotate'; id: string; pid: number; cx: number; cy: number; apex: { x: number; y: number; d: number } | null }
   | { kind: 'draw'; pid: number };
 
 interface Props {
@@ -90,6 +102,7 @@ export function Board(p: Props) {
     drag.current = {
       kind: 'resize', id: o.id, pid: e.pointerId, hx, hy,
       cx: o.x * W, cy: o.y * H, bw: o.w * o.size * W, bh: o.h * o.size * W, rot: o.rotation, size: o.size,
+      mode: resizeMode(o),
     };
     capture(e);
     setActiveId(o.id);
@@ -98,7 +111,13 @@ export function Board(p: Props) {
   const startRotate = (e: React.PointerEvent, o: BoardObject) => {
     e.stopPropagation();
     if (p.readOnly || o.locked || e.button !== 0) return;
-    drag.current = { kind: 'rotate', id: o.id, pid: e.pointerId, cx: o.x * W, cy: o.y * H };
+    // 扇は根元を中心に回す（根元の位置がずれないように）
+    const ap = isFan(o) ? fanApex(o, H) : null;
+    drag.current = {
+      kind: 'rotate', id: o.id, pid: e.pointerId,
+      cx: ap ? ap.x : o.x * W, cy: ap ? ap.y : o.y * H,
+      apex: ap ? { x: ap.x, y: ap.y, d: (o.h * o.size * W) / 2 } : null,
+    };
     capture(e);
     setActiveId(o.id);
   };
@@ -138,7 +157,16 @@ export function Board(p: Props) {
     } else if (d.kind === 'rotate') {
       let deg = (Math.atan2(pos.y - d.cy, pos.x - d.cx) * 180) / Math.PI + 90;
       if (e.shiftKey) deg = Math.round(deg / 15) * 15; // Shift で15度刻み
-      p.onLive(d.id, { rotation: ((Math.round(deg) % 360) + 360) % 360 });
+      const rotation = ((Math.round(deg) % 360) + 360) % 360;
+      if (d.apex) {
+        // 根元を固定したまま、枠の中心を回転後の位置へ動かす
+        const rad = (rotation * Math.PI) / 180;
+        p.onLive(d.id, {
+          rotation,
+          x: clamp01((d.apex.x + d.apex.d * Math.sin(rad)) / W),
+          y: clamp01((d.apex.y - d.apex.d * Math.cos(rad)) / H),
+        });
+      } else p.onLive(d.id, { rotation });
     } else {
       // 回転を考慮して、つかんだ辺の反対側を固定したまま伸縮する
       const rad = (d.rot * Math.PI) / 180;
@@ -146,18 +174,29 @@ export function Board(p: Props) {
       const vx = pos.x - d.cx, vy = pos.y - d.cy;
       const lx = vx * cos + vy * sin; // 枠のローカル座標
       const ly = -vx * sin + vy * cos;
-      const ax = (-d.hx * d.bw) / 2, ay = (-d.hy * d.bh) / 2; // 固定する点
+      const ax = (-d.hx * d.bw) / 2, ay = (-d.hy * d.bh) / 2; // 固定する点（edge のとき）
       let bw = d.bw, bh = d.bh;
-      if (d.hx) bw = Math.max(MIN_BOX, (lx - ax) * d.hx);
-      if (d.hy) bh = Math.max(MIN_BOX, (ly - ay) * d.hy);
+      if (d.mode === 'edge') {
+        if (d.hx) bw = Math.max(MIN_BOX, (lx - ax) * d.hx);
+        if (d.hy) bh = Math.max(MIN_BOX, (ly - ay) * d.hy);
+      } else {
+        // 中心線に対して左右対称に伸縮
+        if (d.hx) bw = Math.max(MIN_BOX, Math.abs(lx) * 2);
+        if (d.hy) bh = Math.max(MIN_BOX, d.mode === 'center' ? Math.abs(ly) * 2 : d.bh / 2 - ly);
+      }
       if (e.shiftKey && d.hx && d.hy) {
         // Shift で縦横比を維持
         const k = Math.max(bw / d.bw, bh / d.bh);
         bw = d.bw * k;
         bh = d.bh * k;
       }
-      const ncx = d.hx ? ax + (d.hx * bw) / 2 : 0;
-      const ncy = d.hy ? ay + (d.hy * bh) / 2 : 0;
+      let ncx = 0, ncy = 0; // 新しい枠の中心（ローカル座標）
+      if (d.mode === 'edge') {
+        ncx = d.hx ? ax + (d.hx * bw) / 2 : 0;
+        ncy = d.hy ? ay + (d.hy * bh) / 2 : 0;
+      } else if (d.mode === 'apex') {
+        ncy = d.bh / 2 - bh / 2; // 根元（下辺中央）の位置を保つ
+      }
       const cx = d.cx + ncx * cos - ncy * sin;
       const cy = d.cy + ncx * sin + ncy * cos;
       p.onLive(d.id, {
@@ -266,6 +305,24 @@ export function Board(p: Props) {
   );
 }
 
+const isFan = (o: BoardObject) => o.type === 'aoe' && o.props.shape === 'fan';
+
+/** 扇の根元（枠の下辺中央）の盤面上の位置 */
+function fanApex(o: BoardObject, H: number) {
+  const d = (o.h * o.size * W) / 2;
+  const rad = (o.rotation * Math.PI) / 180;
+  return { x: o.x * W - d * Math.sin(rad), y: o.y * H + d * Math.cos(rad) };
+}
+
+/** 向きを変えるときの変更内容。扇は根元を固定したまま回す */
+export function rotatePatch(o: BoardObject, rotation: number, H: number): Partial<BoardObject> {
+  if (!isFan(o)) return { rotation };
+  const ap = fanApex(o, H);
+  const d = (o.h * o.size * W) / 2;
+  const rad = (rotation * Math.PI) / 180;
+  return { rotation, x: clamp01((ap.x + d * Math.sin(rad)) / W), y: clamp01((ap.y - d * Math.cos(rad)) / H) };
+}
+
 function toPath(pts: Pt[]) {
   return pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
 }
@@ -287,7 +344,7 @@ function BoxHandles(p: {
   const handles: [number, number, string][] = [
     [-1, -1, 'nwse'], [0, -1, 'ns'], [1, -1, 'nesw'], [1, 0, 'ew'],
     [1, 1, 'nwse'], [0, 1, 'ns'], [-1, 1, 'nesw'], [-1, 0, 'ew'],
-  ];
+  ].filter(([, hy]) => !(isFan(o) && hy === 1)) as [number, number, string][]; // 扇は根元側（下辺）のハンドルを出さない
   return (
     <g className="box-handles" style={{ transform: `translate(${o.x * W}px, ${o.y * p.H}px) rotate(${o.rotation}deg)` }}>
       <rect
@@ -295,9 +352,16 @@ function BoxHandles(p: {
         fill="none" stroke="#ffd84d" strokeWidth={sw} strokeDasharray={`${6 / p.ppu} ${4 / p.ppu}`}
         pointerEvents="none"
       />
-      {o.type === 'aoe' && o.props.shape === 'fan' && (
-        // 扇は枠の中心が根元。全体の円をうっすら表示して、枠との関係を分かりやすくする
+      {o.type === 'aoe' && (o.props.shape ?? 'circle') === 'circle' && (o.props.arc ?? 360) < 360 && (
+        // 角度付きの円：円全体をうっすら表示
         <ellipse rx={bw / 2} ry={bh / 2} fill="none" stroke="#ffd84d" strokeOpacity={0.35} strokeWidth={sw} strokeDasharray={`${3 / p.ppu} ${4 / p.ppu}`} pointerEvents="none" />
+      )}
+      {isFan(o) && (
+        // 扇は枠の下辺中央が根元。180度の半円をうっすら表示し、根元に印を付ける
+        <>
+          <path d={`M ${-bw / 2} ${bh / 2} A ${bw / 2} ${bh} 0 0 1 ${bw / 2} ${bh / 2}`} fill="none" stroke="#ffd84d" strokeOpacity={0.35} strokeWidth={sw} strokeDasharray={`${3 / p.ppu} ${4 / p.ppu}`} pointerEvents="none" />
+          <circle cx={0} cy={bh / 2} r={4 / p.ppu} fill="#ffd84d" stroke="#000" strokeWidth={sw} pointerEvents="none" />
+        </>
       )}
       {!p.readOnly && (
         <>
@@ -384,20 +448,27 @@ function AoeShape({ o }: { o: BoardObject }) {
     const k = Math.min(0.95, Math.max(0.05, o.props.inner ?? 0.5));
     el = <path d={`${ellipsePath(a, b)} ${ellipsePath(a * k, b * k)}`} fillRule="evenodd" {...common} />;
   } else if (shape === 'fan') {
-    const deg = Math.min(360, Math.max(1, o.props.angle ?? 90));
-    if (deg >= 360) el = <ellipse rx={a} ry={b} {...common} />;
-    else {
-      // 中心（扇の根元）から上向きに開く扇
-      const t1 = ((-90 - deg / 2) * Math.PI) / 180;
-      const t2 = ((-90 + deg / 2) * Math.PI) / 180;
-      const x1 = a * Math.cos(t1), y1 = b * Math.sin(t1);
-      const x2 = a * Math.cos(t2), y2 = b * Math.sin(t2);
-      el = <path d={`M 0 0 L ${x1} ${y1} A ${a} ${b} 0 ${deg > 180 ? 1 : 0} 1 ${x2} ${y2} Z`} strokeLinejoin="round" {...common} />;
-    }
+    // 半円型：根元は枠の下辺中央、半径は 横=枠の幅の半分・縦=枠の高さ。上向きに開く（最大180度）
+    const deg = Math.min(180, Math.max(1, o.props.angle ?? 90));
+    const rx = a, ry = b * 2, cy = b;
+    const t1 = ((-90 - deg / 2) * Math.PI) / 180;
+    const t2 = ((-90 + deg / 2) * Math.PI) / 180;
+    const x1 = rx * Math.cos(t1), y1 = cy + ry * Math.sin(t1);
+    const x2 = rx * Math.cos(t2), y2 = cy + ry * Math.sin(t2);
+    el = <path d={`M 0 ${cy} L ${x1} ${y1} A ${rx} ${ry} 0 0 1 ${x2} ${y2} Z`} strokeLinejoin="round" {...common} />;
   } else if (shape === 'line') {
     el = <rect x={-a} y={-b} width={a * 2} height={b * 2} {...common} />;
   } else {
-    el = <ellipse rx={a} ry={b} {...common} />;
+    // 円：角度を指定すると中心から上向きに開く扇形（360度で円全体）
+    const arc = Math.min(360, Math.max(1, o.props.arc ?? 360));
+    if (arc >= 360) el = <ellipse rx={a} ry={b} {...common} />;
+    else {
+      const t1 = ((-90 - arc / 2) * Math.PI) / 180;
+      const t2 = ((-90 + arc / 2) * Math.PI) / 180;
+      const x1 = a * Math.cos(t1), y1 = b * Math.sin(t1);
+      const x2 = a * Math.cos(t2), y2 = b * Math.sin(t2);
+      el = <path d={`M 0 0 L ${x1} ${y1} A ${a} ${b} 0 ${arc > 180 ? 1 : 0} 1 ${x2} ${y2} Z`} strokeLinejoin="round" {...common} />;
+    }
   }
   return (
     <>

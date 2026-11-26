@@ -85,8 +85,11 @@ export function useRoom(roomId: string, myName: string | null, onError: (msg: st
       const mine = dragging ? prev.find((o) => o.id === dragging) : undefined;
       return data.objects.map((o) => (mine && o.id === mine.id ? mine : normalizeObject(o)));
     });
+    // 古い形式の扇を変換したものは保存し直す
+    const converted = data.objects.filter((o) => o.type === 'aoe' && o.props?.shape === 'fan' && o.props?.fanV !== 2).map((o) => o.id);
+    if (converted.length) schedulePersist(converted, 0);
     return true;
-  }, [roomId, setObjects]);
+  }, [roomId, setObjects, schedulePersist]);
 
   useEffect(() => {
     let cancelled = false;
