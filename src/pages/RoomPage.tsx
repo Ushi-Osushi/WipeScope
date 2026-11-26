@@ -675,7 +675,7 @@ function SelectedEditor(p: {
               onChange={(e) => {
                 const next = e.target.value as AoeShape;
                 setProps(next === 'fan'
-                  ? { shape: next, fanV: 2, angle: Math.min(180, o.props.angle ?? 90) }
+                  ? { shape: next, fanV: 2, angle: Math.min(180, o.props.angle ?? 90), bulge: o.props.bulge ?? 1 }
                   : { shape: next });
               }}
             >
@@ -699,7 +699,16 @@ function SelectedEditor(p: {
               value={Math.round(Math.min(180, o.props.angle ?? 90))} disabled={p.disabled}
               onChange={(v) => setProps({ angle: v })} />
           )}
-          {shape === 'fan' && <p className="muted small hint">扇は枠の下辺中央（●）が根元です。拡大・回転しても根元の位置は変わりません。</p>}
+          {shape === 'fan' && (
+            <Slider label="弧の大きさ" unit="%" min={0} max={100} step={1}
+              value={Math.round((o.props.bulge ?? 1) * 100)} disabled={p.disabled}
+              onChange={(v) => setProps({ bulge: v / 100 })} />
+          )}
+          {shape === 'fan' && (
+            <p className="muted small hint">
+              根元は枠の下辺中央（●）です。上の□で長さ、左右の□で開く角度を変えられます。弧の大きさ 100% できれいな扇形、0% で三角形になります。
+            </p>
+          )}
           {shape === 'circle' && (o.props.arc ?? 360) < 360 && <p className="muted small hint">角度付きの円は中心が根元です。</p>}
         </>
       )}

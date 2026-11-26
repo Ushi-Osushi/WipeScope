@@ -10,6 +10,7 @@ export interface ObjProps {
   shape?: AoeShape; // 攻撃範囲の形
   inner?: number; // ドーナツの穴の大きさ（外径に対する比率 0〜1）
   angle?: number; // 扇の角度（1〜180度）
+  bulge?: number; // 扇の弧の大きさ（0〜1。1＝円の一部のきれいな扇形、0＝平ら）
   arc?: number; // 円の角度（1〜360度、中心から開く。未指定は360＝円全体）
   fanV?: number; // 扇の形式。2 = 枠の下辺中央が根元（半円型）。古い形式（枠の中心が根元）は読み込み時に変換
   paths?: [number, number][][]; // フリーハンドの線。枠内の相対座標（0〜1）

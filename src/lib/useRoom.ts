@@ -233,10 +233,11 @@ export function useRoom(roomId: string, myName: string | null, onError: (msg: st
   const endLive = useCallback(
     (id: string) => {
       draggingRef.current = null;
+      const pending = pendingLive.current.get(id); // まだ送っていない変更（扇の角度など）も含めて送る
       pendingLive.current.delete(id);
       const o = objsRef.current.find((x) => x.id === id);
       if (!o) return;
-      send({ t: 'patch', id, patch: { x: o.x, y: o.y, w: o.w, h: o.h, rotation: o.rotation } });
+      send({ t: 'patch', id, patch: { ...pending, x: o.x, y: o.y, w: o.w, h: o.h, rotation: o.rotation } });
       schedulePersist([id], 0);
     },
     [schedulePersist],

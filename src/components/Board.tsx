@@ -174,6 +174,20 @@ export function Board(p: Props) {
       const vx = pos.x - d.cx, vy = pos.y - d.cy;
       const lx = vx * cos + vy * sin; // 枠のローカル座標
       const ly = -vx * sin + vy * cos;
+      if (d.mode === 'apex') {
+        // 扇：上の□で長さ（根元は固定）、左右の□で開く角度を変える。形はゆがまない
+        const L = d.hy ? Math.max(MIN_BOX, d.bh / 2 - ly) : d.bh;
+        const props = d.hx ? { ...o.props, angle: solveFanAngle(Math.max(1, Math.abs(lx)), L, o.props.bulge ?? 1) } : o.props;
+        const ncy = d.bh / 2 - L / 2; // 根元（下辺中央）の位置を保つ
+        const cx = d.cx - ncy * sin;
+        const cy = d.cy + ncy * cos;
+        const next = { ...o, h: L / (W * d.size), props };
+        p.onLive(d.id, {
+          x: clamp01(cx / W), y: clamp01(cy / H),
+          h: next.h, w: fanGeom(next).hw * 2 / (W * d.size), props,
+        });
+        return;
+      }
       const ax = (-d.hx * d.bw) / 2, ay = (-d.hy * d.bh) / 2; // 固定する点（edge のとき）
       let bw = d.bw, bh = d.bh;
       if (d.mode === 'edge') {
@@ -182,7 +196,7 @@ export function Board(p: Props) {
       } else {
         // 中心線に対して左右対称に伸縮
         if (d.hx) bw = Math.max(MIN_BOX, Math.abs(lx) * 2);
-        if (d.hy) bh = Math.max(MIN_BOX, d.mode === 'center' ? Math.abs(ly) * 2 : d.bh / 2 - ly);
+        if (d.hy) bh = Math.max(MIN_BOX, Math.abs(ly) * 2);
       }
       if (e.shiftKey && d.hx && d.hy) {
         // Shift で縦横比を維持
@@ -194,8 +208,6 @@ export function Board(p: Props) {
       if (d.mode === 'edge') {
         ncx = d.hx ? ax + (d.hx * bw) / 2 : 0;
         ncy = d.hy ? ay + (d.hy * bh) / 2 : 0;
-      } else if (d.mode === 'apex') {
-        ncy = d.bh / 2 - bh / 2; // 根元（下辺中央）の位置を保つ
       }
       const cx = d.cx + ncx * cos - ncy * sin;
       const cy = d.cy + ncx * sin + ncy * cos;
@@ -307,6 +319,48 @@ export function Board(p: Props) {
 
 const isFan = (o: BoardObject) => o.type === 'aoe' && o.props.shape === 'fan';
 
+/**
+ * 扇の形（論理単位）。
+ *   L = 長さ（根元〜先端）＝枠の高さ、θ = 開く角度（1〜180度）、k = 弧の大きさ（0〜1）
+ *   根元から角度 θ で2本の直線をのばし、その先を弧でつなぐ。
+ *   k = 1 で円の一部（きれいな扇形）、k = 0 で弧が平らになり三角形になる。
+ *   弧は常に真円の一部なので、どれだけ伸ばしても形はゆがまない。
+ */
+export function fanGeom(o: BoardObject) {
+  const L = o.h * o.size * W;
+  const half = (Math.min(180, Math.max(1, o.props.angle ?? 90)) * Math.PI) / 360;
+  const k = Math.min(1, Math.max(0, o.props.bulge ?? 1));
+  const cos = Math.cos(half);
+  const s = L / Math.max(0.1, cos + k * (1 - cos)); // 直線部分の長さ
+  const hw = s * Math.sin(half); // 弧の両端の横位置（枠の幅の半分）
+  const c = k * s * (1 - cos); // 弧のふくらみ（弦から先端まで）
+  return { L, hw, c };
+}
+
+/** 扇の横幅（半分）から角度を逆算する */
+function solveFanAngle(hwTarget: number, L: number, k: number) {
+  const hwOf = (deg: number) => {
+    const half = (deg * Math.PI) / 360, cos = Math.cos(half);
+    return (L / Math.max(0.1, cos + k * (1 - cos))) * Math.sin(half);
+  };
+  if (hwTarget >= hwOf(180)) return 180;
+  let lo = 1, hi = 180;
+  for (let i = 0; i < 30; i++) {
+    const mid = (lo + hi) / 2;
+    if (hwOf(mid) < hwTarget) lo = mid;
+    else hi = mid;
+  }
+  return Math.max(1, Math.round(lo));
+}
+
+function fanPath(o: BoardObject) {
+  const { L, hw, c } = fanGeom(o);
+  const apexY = L / 2, chordY = -L / 2 + c;
+  if (c < 0.5) return `M 0 ${apexY} L ${-hw} ${chordY} L ${hw} ${chordY} Z`;
+  const r = (hw * hw + c * c) / (2 * c); // 弦の両端と先端を通る円の半径
+  return `M 0 ${apexY} L ${-hw} ${chordY} A ${r} ${r} 0 ${c > hw ? 1 : 0} 1 ${hw} ${chordY} Z`;
+}
+
 /** 扇の根元（枠の下辺中央）の盤面上の位置 */
 function fanApex(o: BoardObject, H: number) {
   const d = (o.h * o.size * W) / 2;
@@ -337,7 +391,8 @@ function BoxHandles(p: {
   onRotate(e: React.PointerEvent): void;
 }) {
   const { o } = p;
-  const bw = o.w * o.size * W, bh = o.h * o.size * W;
+  const bh = o.h * o.size * W;
+  const bw = isFan(o) ? fanGeom(o).hw * 2 : o.w * o.size * W; // 扇の幅は角度と長さから決まる
   const hs = 11 / p.ppu; // ハンドルは画面上で常に同じ大きさ
   const sw = 1.5 / p.ppu;
   const rotY = -bh / 2 - 26 / p.ppu;
@@ -357,9 +412,8 @@ function BoxHandles(p: {
         <ellipse rx={bw / 2} ry={bh / 2} fill="none" stroke="#ffd84d" strokeOpacity={0.35} strokeWidth={sw} strokeDasharray={`${3 / p.ppu} ${4 / p.ppu}`} pointerEvents="none" />
       )}
       {isFan(o) && (
-        // 扇は枠の下辺中央が根元。180度の半円をうっすら表示し、根元に印を付ける
+        // 扇は枠の下辺中央が根元。根元に印を付ける
         <>
-          <path d={`M ${-bw / 2} ${bh / 2} A ${bw / 2} ${bh} 0 0 1 ${bw / 2} ${bh / 2}`} fill="none" stroke="#ffd84d" strokeOpacity={0.35} strokeWidth={sw} strokeDasharray={`${3 / p.ppu} ${4 / p.ppu}`} pointerEvents="none" />
           <circle cx={0} cy={bh / 2} r={4 / p.ppu} fill="#ffd84d" stroke="#000" strokeWidth={sw} pointerEvents="none" />
         </>
       )}
@@ -448,14 +502,7 @@ function AoeShape({ o }: { o: BoardObject }) {
     const k = Math.min(0.95, Math.max(0.05, o.props.inner ?? 0.5));
     el = <path d={`${ellipsePath(a, b)} ${ellipsePath(a * k, b * k)}`} fillRule="evenodd" {...common} />;
   } else if (shape === 'fan') {
-    // 半円型：根元は枠の下辺中央、半径は 横=枠の幅の半分・縦=枠の高さ。上向きに開く（最大180度）
-    const deg = Math.min(180, Math.max(1, o.props.angle ?? 90));
-    const rx = a, ry = b * 2, cy = b;
-    const t1 = ((-90 - deg / 2) * Math.PI) / 180;
-    const t2 = ((-90 + deg / 2) * Math.PI) / 180;
-    const x1 = rx * Math.cos(t1), y1 = cy + ry * Math.sin(t1);
-    const x2 = rx * Math.cos(t2), y2 = cy + ry * Math.sin(t2);
-    el = <path d={`M 0 ${cy} L ${x1} ${y1} A ${rx} ${ry} 0 0 1 ${x2} ${y2} Z`} strokeLinejoin="round" {...common} />;
+    el = <path d={fanPath(o)} strokeLinejoin="round" {...common} />;
   } else if (shape === 'line') {
     el = <rect x={-a} y={-b} width={a * 2} height={b * 2} {...common} />;
   } else {
