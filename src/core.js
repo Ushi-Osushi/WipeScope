@@ -13,24 +13,62 @@
   ['PLD', 'WAR', 'DRK', 'GNB'].forEach((j) => (ROLE[j] = 'tank'));
   ['WHM', 'SCH', 'AST', 'SGE'].forEach((j) => (ROLE[j] = 'healer'));
 
-  // Mitigation / shield statuses (JP client). Partial; extend as needed.
-  const MITIGATION = new Set([
-    '野戦治療の陣：効果', '鼓舞', 'セラフィックヴェール', '怒濤の計', 'ニュートラルセクト', '運命の輪',
-    'コラプシブル', 'マクロコスモス', 'テンパランス：効果', 'アクアヴェール', 'ケーラコレ', 'ホーリズム',
-    'パンハイマ', 'エウクラシア・プログノシス', '守りのサンバ', 'トルバドゥール', 'タクティシャン',
-    'マジックバリア', 'ダークミッショナリー', 'ハート・オブ・ライト', 'シェイクオフ', 'ディヴァインヴェール',
-    'パッセージ・オブ・アームズ：効果', 'ニュートラルセクト［バリア］', 'セラフィズム：効果', 'ゾーエ',
-    'エクザルテーション', '星天交差', 'ディヴァインベニゾン', 'ディヴァインカレス', 'インターベンション',
-    'ハイマ', 'タウロコレ', 'クラーシス', 'エウクラシア・ディアグノシス',
-    'リプライザル', 'アドル', '牽制', 'ディスマントル',
-    'ランパート', 'センチネル', 'ガーディアン', 'ホーリーシェルトロン', 'ブルワーク', 'ヴェンジェンス',
-    'ダムネーション', '原初の血気', '原初の猛り', 'ブラッドウィップ', 'スリル・オブ・バトル', 'ホルムギャング',
-    'シャドウウォール', 'シャドウヴィジル', 'ダークマインド', 'ブラックナイト', 'オブレーション',
-    'リビングデッド', 'ウォークオブデッド', 'カモフラージュ', 'ネビュラ', 'グレートネビュラ',
-    'ハート・オブ・ストーン', 'ハート・オブ・コランダム', 'ボーライド', 'インビンシブル', 'アームズレングス',
-    'シャドウヴィジル［被］', 'ブラッドウェポン',
-  ]);
-  const ENEMY_SIDE_MIT = new Set(['リプライザル', 'アドル', '牽制', 'ディスマントル']);
+  // Mitigation-related statuses (JP client), by kind:
+  //   boss   = debuff on the enemy that lowers its damage
+  //   party  = damage reduction on players from a party-wide action
+  //   shield = barrier
+  //   self   = personal / single-target cooldown (mostly tanks)
+  // Partial list; extend as needed.
+  const MIT_INFO = {};
+  const addMit = (kind, names) => names.forEach((n) => (MIT_INFO[n] = kind));
+  addMit('boss', ['リプライザル', 'アドル', '牽制', 'ディスマントル']);
+  addMit('party', ['野戦治療の陣：効果', '怒濤の計', '運命の輪', 'サンサイン', 'テンパランス：効果', 'ケーラコレ', 'ホーリズム',
+    '守りのサンバ', 'トルバドゥール', 'タクティシャン', 'マジックバリア', 'ダークミッショナリー', 'ハート・オブ・ライト',
+    'パッセージ・オブ・アームズ：効果', 'フェイイルミネーション', 'セラフィックイルミネーション', 'シールドウォール',
+    'エクストリームガード', 'コラプシブル', 'ディフェンダー']);
+  addMit('shield', ['鼓舞', 'セラフィックヴェール', 'ニュートラルセクト', 'ディヴァインヴェール', 'インプロビゼーション・フィニッシュ',
+    'エウクラシア・プログノシス', 'エウクラシア・ディアグノシス', 'パンハイマ', 'ハイマ', 'ディヴァインベニゾン', 'ディヴァインカレス',
+    '星天交差', 'ラディアントイージス', 'テンペラコート', 'テンペラグラッサ', 'シェイクオフ', 'ブラックナイト', 'ビエルゴの塔',
+    'エクストリームガード［バリア］', 'ニュートラルセクト［バリア］']);
+  addMit('self', ['ランパート', 'センチネル', 'ガーディアン', 'ホーリーシェルトロン', 'ナイトの堅守', 'インターベンション', 'ブルワーク',
+    'ヴェンジェンス', 'ダムネーション', '原初の血気', '原初の猛り', 'ブラッドウィップ', 'スリル・オブ・バトル', 'ホルムギャング',
+    'シャドウウォール', 'シャドウヴィジル', 'シャドウヴィジル［被］', 'ダークマインド', 'オブレーション', 'リビングデッド',
+    'ウォーキングデッド', 'カモフラージュ', 'ネビュラ', 'グレートネビュラ', 'ハート・オブ・ストーン', 'ハート・オブ・コランダム',
+    'ボーライド', 'インビンシブル', 'アームズレングス', 'エクザルテーション', 'アクアヴェール', 'タウロコレ', 'クラーシス']);
+  const MITIGATION = new Set(Object.keys(MIT_INFO));
+  const ENEMY_SIDE_MIT = new Set(Object.keys(MIT_INFO).filter((n) => MIT_INFO[n] === 'boss'));
+
+  // Interval index of mitigation statuses per target, built once per pull.
+  // index[tgt] = [{ s, e, name, kind, src }]
+  function mitIndex(pull) {
+    if (pull._mitIdx) return pull._mitIdx;
+    const idx = {}, open = {};
+    for (const st of pull.status) {
+      if (!MITIGATION.has(st.name)) continue;
+      const k = st.tgt + '|' + st.sid + '|' + st.src;
+      const prev = open[k];
+      if (prev) { prev.e = Math.min(prev.e, st.t); delete open[k]; }
+      if (st.on) {
+        const iv = { s: st.t, e: st.dur && st.dur < 9000 ? st.t + st.dur * 1000 + 300 : Infinity, name: st.name, kind: MIT_INFO[st.name], src: st.src };
+        (idx[st.tgt] = idx[st.tgt] || []).push(iv);
+        open[k] = iv;
+      }
+    }
+    Object.defineProperty(pull, '_mitIdx', { value: idx, enumerable: false, configurable: true });
+    return idx;
+  }
+  // mitigations affecting a hit on `tgt` at time t: on the player, and debuffs on the (real) bosses
+  function mitsAt(pull, tgt, t) {
+    const idx = mitIndex(pull);
+    const onPlayer = (idx[tgt] || []).filter((iv) => iv.s <= t && t < iv.e);
+    const onBoss = [];
+    for (const [id, e] of Object.entries(pull.enemies || {})) {
+      if ((e.maxhp || 0) <= 1e6) continue;
+      for (const iv of idx[id] || []) if (iv.s <= t && t < iv.e && iv.kind === 'boss') onBoss.push(Object.assign({ on: id }, iv));
+    }
+    const uniq = (arr) => { const seen = new Set(); return arr.filter((x) => { const k = x.name + '|' + x.src; if (seen.has(k)) return false; seen.add(k); return true; }); };
+    return { player: uniq(onPlayer), boss: uniq(onBoss) };
+  }
 
   const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
   const int = (v) => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : null; };
@@ -479,11 +517,9 @@
       const hpBefore = blowEv ? blowEv.hp : (smp ? smp[4] : null);
       const shieldPct = smp ? smp[6] || 0 : 0;
       const st = statusAt(pull, d.id, tRef);
-      const mits = [...new Set(st.filter((s) => MITIGATION.has(s.name)).map((s) => s.name))];
-      const enemyMits = [];
-      for (const eid of Object.keys(pull.enemies)) {
-        for (const s of statusAt(pull, eid, tRef)) if (ENEMY_SIDE_MIT.has(s.name)) enemyMits.push(s.name);
-      }
+      const ma = mitsAt(pull, d.id, tRef);
+      const mits = [...new Set(ma.player.map((x) => x.name))];
+      const enemyMits = ma.boss.map((x) => x.name);
       const vuln = st.filter((s) => s.enemy && /被.*ダメージ(増加|上昇)/.test(s.name));
       const kb = [...evs].reverse().find((e) => e.t >= d.t - 4000 && oopsy[e.id] && oopsy[e.id].cat === 'knockback');
       const lastPos = sampleAt(pos, d.t);
@@ -524,7 +560,10 @@
         if (ratio < 0.8) {
           cls = 'heal'; reason = `全体攻撃 ${blowEv.name} の直前にHPが ${(ratio * 100).toFixed(0)}% しかなかった`;
         } else {
-          cls = 'mit'; reason = `HP ${(ratio * 100).toFixed(0)}% から全体攻撃 ${blowEv.name}（${blowEv.dmg.toLocaleString()}）で死亡。かかっていた軽減 ${mits.length + new Set(enemyMits).size}個`;
+          const nMit = ma.player.filter((x) => x.kind !== 'shield').length + ma.boss.length;
+          const nSh = ma.player.filter((x) => x.kind === 'shield').length;
+          cls = 'mit'; reason = `HP ${(ratio * 100).toFixed(0)}% から全体攻撃 ${blowEv.name}（${blowEv.dmg.toLocaleString()}）で死亡。軽減 ${nMit}個・バリア ${nSh}個`;
+          if (st2 && st2.mitAvg !== null && st2.mitAvg !== undefined) reason += `（この技を受けるときの普段の軽減は平均 ${st2.mitAvg.toFixed(1)}個）`;
           if (st2 && st2.median && st2.count >= 4) reason += `（この技の普段の被ダメ中央値 ${Math.round(st2.median).toLocaleString()} → 今回 ${blowEv.dmg >= st2.median ? '+' : ''}${Math.round((blowEv.dmg / st2.median - 1) * 100)}%）`;
         }
       } else if (role(d.id) === 'tank' && n === 1 && (!st2 || st2.tankRatio >= 0.8)) {
@@ -542,7 +581,7 @@
         blow: blowEv ? { name: blowEv.name, id: blowEv.id, dmg: blowEv.dmg, t: blowEv.t, hits: n } : (kb ? { name: kb.name, id: kb.id, dmg: 0, t: kb.t, hits: 0 } : null),
         hpBefore, mhp, shieldPct, mits, enemyMits: [...new Set(enemyMits)], vuln: [...new Set(vuln.map((v) => v.name))],
         recent: evs.filter((e) => e.dmg > 0 || (oopsy[e.id] && oopsy[e.id].cat === 'knockback')).slice(-8)
-          .map((e) => ({ t: e.t, name: e.name, dmg: e.dmg, hp: e.hp, mhp: e.mhp })),
+          .map((e) => { const m = mitsAt(pull, d.id, e.t); return { t: e.t, name: e.name, dmg: e.dmg, hp: e.hp, mhp: e.mhp, mit: m.player.map((x) => ({ name: x.name, kind: x.kind, src: x.src })), boss: m.boss.map((x) => ({ name: x.name, kind: 'boss', src: x.src })) }; }),
         mech: (lastCastBefore(d.t) || {}).name || '', boss: phaseAt(d.t),
       });
     }
@@ -629,7 +668,11 @@
       }
       for (const e of p.events) {
         if (!e.tgt || !(e.dmg > 0)) continue;
-        const a = acc[e.id] || (acc[e.id] = { d: [], tank: 0, all: 0 });
+        const a = acc[e.id] || (acc[e.id] = { d: [], tank: 0, all: 0, mitSum: 0, mitN: 0 });
+        if (e.dmg < 9000000) {
+          const m = mitsAt(p, e.tgt, e.t);
+          a.mitSum += m.player.filter((x) => x.kind !== 'shield').length + m.boss.length; a.mitN++;
+        }
         a.all++; if (ROLE[p.jobs ? p.jobs[e.tgt] : ''] === 'tank') a.tank++;
         if (e.dmg < 9000000) a.d.push(e.dmg);
       }
@@ -648,12 +691,13 @@
       const d = a.d.sort((x, y) => x - y);
       const sz = (sizes[k] || []).sort((x, y) => x - y);
       out[k] = { count: d.length, median: d.length ? d[d.length >> 1] : 0, tankRatio: a.all ? a.tank / a.all : 0,
-        nMedian: sz.length >= 3 ? sz[sz.length >> 1] : 0, multi: rep[k] && rep[k].n >= 6 ? rep[k].m / rep[k].n : 0 };
+        nMedian: sz.length >= 3 ? sz[sz.length >> 1] : 0, multi: rep[k] && rep[k].n >= 6 ? rep[k].m / rep[k].n : 0,
+        mitAvg: a.mitN >= 4 ? a.mitSum / a.mitN : null };
     }
     return out;
   }
 
-  const api = { Parser, analyze, buildStats, phaseStarts, bossAt, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
+  const api = { Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WipeScope = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -83,6 +83,24 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .kv span:nth-child(odd) { color: var(--dim); }
 .tags span { display: inline-block; background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; margin: 1px 2px 1px 0; font-size: 11px; }
 .tags span.mitE { border-color: #6a5acd; }
+.mt { display: inline-block; font-size: 10.5px; line-height: 1.5; padding: 0 5px; margin: 1px 2px 1px 0; border-radius: 2px; border: 1px solid; white-space: nowrap; }
+.mt.mk-boss { border-color: #b36ad8; color: #e7c8ff; background: rgba(150, 70, 200, .18); }
+.mt.mk-party { border-color: #4a86d8; color: #cfe2ff; background: rgba(70, 130, 220, .16); }
+.mt.mk-shield { border-color: #d6b36a; color: #ffeec4; background: rgba(214, 179, 106, .14); }
+.mt.mk-self { border-color: #4fae55; color: #d4f5d0; background: rgba(79, 174, 85, .14); }
+.mt.mk-none { border-color: #6b3a36; color: #ff9b8f; }
+.mt b { font-weight: 700; margin-left: 2px; }
+.legend { display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 6px; }
+.hitg { border-bottom: 1px solid rgba(140, 116, 68, .3); padding: 5px 2px; cursor: pointer; }
+.hitg:hover { background: rgba(214, 179, 106, .07); }
+.hitg.now { box-shadow: inset 2px 0 0 var(--gold); background: rgba(214, 179, 106, .08); }
+.hitg .top { display: flex; gap: 8px; align-items: baseline; font-size: 12px; }
+.hitg .top .t { color: var(--dim); font-variant-numeric: tabular-nums; min-width: 42px; }
+.hitg .top b { color: #fff2c8; }
+.hitg .top .n { color: var(--dim); margin-left: auto; white-space: nowrap; }
+.hitg .who { display: grid; grid-template-columns: 74px 64px 1fr; gap: 2px 6px; font-size: 11px; margin: 3px 0 0 50px; }
+.hitg .who .d { text-align: right; font-variant-numeric: tabular-nums; }
+.hitg .who .d.leth { color: #ff8a7f; font-weight: 700; }
 .tags span.vuln { border-color: var(--fail); color: #ffb3ba; }
 .party { display: grid; grid-template-columns: 1fr; gap: 3px; }
 .pm { display: grid; grid-template-columns: 36px 1fr 70px; gap: 6px; align-items: center; font-size: 12px; padding: 2px 4px; border-radius: 4px; cursor: pointer; }
@@ -292,6 +310,11 @@ button.on, #shareBtn.on { background: linear-gradient(180deg, #46608a, #263752);
   <div class="right" id="right">
     <section class="verdict" id="verdict"><h2>判定</h2><div class="note">ログを開くとトライごとの判定が表示されます。</div></section>
     <section><h2>パーティ</h2><div class="party" id="party"></div></section>
+    <section id="hitsSec"><h2>被弾と軽減</h2>
+      <div class="legend"><span class="mt mk-boss">ボスへのデバフ</span><span class="mt mk-party">パーティ軽減</span><span class="mt mk-shield">バリア</span><span class="mt mk-self">個人の軽減</span></div>
+      <div class="filters" id="hitFilters"><button data-f="near" class="on">いまの前後</button><button data-f="raid">全体攻撃だけ</button><button data-f="sel">選んだ人</button></div>
+      <div id="hits"><div class="note">ログを開くと、被弾ごとの軽減が表示されます。</div></div>
+    </section>
     <section class="recap" id="recap"><h2>死亡レポート</h2><div class="note">タイムラインや一覧の死亡をクリック</div></section>
     <section><h2>出来事</h2>
       <div class="filters" id="filters"><button data-f="all" class="on">すべて</button><button data-f="fail">失敗</button><button data-f="death">死亡</button><button data-f="warn">注意</button></div>
@@ -1017,7 +1040,7 @@ function selectPull(i, autoplay) {
   state.sel = i; state.selDeath = null;
   const a = state.analyses[i];
   renderPullList();
-  renderVerdict(); renderIssues(); renderRecap();
+  renderVerdict(); renderIssues(); renderRecap(); hitsKey = '';
   const p = state.pulls[i];
   const target = a.root ? a.root.t - 10000 : (a.finalBlow ? a.finalBlow.t - 15000 : 0);
   seek(Math.max(0, target));
@@ -1052,6 +1075,71 @@ function enrageBox(a) {
     <ul style="margin:4px 0 0 18px;padding:0" class="note">${e.evidence.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
 }
 
+function mitTag(p, m, count) {
+  const who = m.src ? displayName(p, m.src) : '';
+  return `<span class="mt mk-${m.kind}" title="${esc(m.name + (who ? ' — ' + who : ''))}">${esc(m.name.replace(/：効果$/, ''))}${count ? `<b>×${count}</b>` : ''}</span>`;
+}
+function mitTags(p, boss, mine) {
+  const all = [...boss.map((m) => Object.assign({}, m, { kind: 'boss' })), ...mine];
+  if (!all.length) return '<span class="mt mk-none">軽減なし</span>';
+  const order = { boss: 0, party: 1, shield: 2, self: 3 };
+  return all.sort((a, b) => order[a.kind] - order[b.kind]).map((m) => mitTag(p, m)).join('');
+}
+let hitFilter = 'near', hitsKey = '';
+document.querySelectorAll('#hitFilters button').forEach((b) => (b.onclick = () => {
+  hitFilter = b.dataset.f; hitsKey = '';
+  document.querySelectorAll('#hitFilters button').forEach((x) => x.classList.toggle('on', x === b));
+  renderHits(true);
+}));
+// hits (grouped by ability use) with the mitigations each target had at that moment
+function renderHits(force) {
+  const p = state.pulls[state.sel], a = state.analyses[state.sel];
+  const el = $('#hits');
+  if (!p || !a) return;
+  const groups = a.groups.filter((g) => g.hits.some((h) => h.dmg > 0) && (hitFilter === 'sel' || !/^(攻撃|attack)$/.test(g.name)));
+  let list;
+  if (hitFilter === 'near') {
+    let i = groups.findIndex((g) => g.t > state.t);
+    if (i < 0) i = groups.length;
+    list = groups.slice(Math.max(0, i - 5), i + 2);
+  } else if (hitFilter === 'raid') {
+    list = groups.filter((g) => g.hits.filter((h) => h.dmg > 0).length >= 5);
+  } else {
+    const who = state.selPlayer;
+    list = who ? groups.filter((g) => g.hits.some((h) => h.tgt === who && h.dmg > 0)) : [];
+  }
+  const nowG = [...groups].reverse().find((g) => g.t <= state.t);
+  const key = hitFilter + '|' + state.sel + '|' + list.map((g) => g.t).join(',') + '|' + (nowG ? nowG.t : '') + '|' + state.selPlayer + '|' + state.anon;
+  if (!force && key === hitsKey) return;
+  hitsKey = key;
+  if (!list.length) {
+    el.innerHTML = `<div class="note">${hitFilter === 'sel' ? 'パーティ一覧またはフィールドで人を選んでください。' : '該当する被弾はありません。'}</div>`;
+    return;
+  }
+  el.innerHTML = list.map((g) => {
+    const hits = g.hits.filter((h) => h.dmg > 0 && (hitFilter !== 'sel' || h.tgt === state.selPlayer));
+    const mm = hits.map((h) => ({ h, m: WS.mitsAt(p, h.tgt, g.t) }));
+    // shared: boss debuffs (same for everyone) + statuses that every target had
+    const boss = mm.length ? mm[0].m.boss : [];
+    const count = {};
+    for (const x of mm) for (const n of new Set(x.m.player.map((y) => y.name))) count[n] = (count[n] || 0) + 1;
+    const partyTags = Object.entries(count).filter(([n]) => WS.MIT_INFO[n] !== 'self')
+      .sort((x, y) => y[1] - x[1]).map(([n, c]) => mitTag(p, { name: n, kind: WS.MIT_INFO[n] }, hits.length > 1 ? `${c}/${hits.length}` : 0)).join('');
+    const bossTags = boss.map((m) => mitTag(p, Object.assign({}, m, { kind: 'boss' }))).join('');
+    const rows = mm.map(({ h, m }) => {
+      const leth = h.hp !== null && h.dmg >= h.hp;
+      const self = m.player.filter((x) => x.kind === 'self' || (hits.length === 1 && x.kind !== 'self'));
+      const hpPct = h.mhp ? Math.round(h.hp / h.mhp * 100) + '%' : '';
+      return `<span>${esc(displayName(p, h.tgt).split(' ')[0])}</span><span class="d${leth ? ' leth' : ''}" title="被弾前HP ${hpPct}">${h.dmg >= 1e6 ? (h.dmg / 1e6).toFixed(1) + 'M' : h.dmg.toLocaleString()}</span><span>${self.map((x) => mitTag(p, x)).join('') || (leth ? '<span class="note">戦闘不能</span>' : '')}</span>`;
+    }).join('');
+    return `<div class="hitg${nowG === g ? ' now' : ''}" data-t="${g.t}">
+      <div class="top"><span class="t">${fmt(g.t)}</span><b>${esc(g.name)}</b><span class="n">${hits.length}人</span></div>
+      <div style="margin:3px 0 0 50px">${bossTags}${partyTags || (bossTags ? '' : '<span class="mt mk-none">軽減なし</span>')}</div>
+      <div class="who">${rows}</div></div>`;
+  }).join('');
+  el.querySelectorAll('.hitg').forEach((d) => (d.onclick = () => { unfollow(); seek(+d.dataset.t - 2000); }));
+}
+
 function renderIssues() {
   const p = state.pulls[state.sel], a = state.analyses[state.sel];
   const el = $('#issues');
@@ -1076,7 +1164,8 @@ function renderRecap() {
   if (!d) { el.innerHTML = '<h2>死亡レポート</h2><div class="note">タイムラインや一覧の死亡をクリック</div>'; return; }
   const pct = (v) => (d.mhp ? (v / d.mhp * 100).toFixed(0) + '%' : '-');
   const rows = d.recent.map((e) => `<tr><td>${fmt(e.t)}</td><td>${esc(e.name)}</td>
-      <td class="num">${e.dmg ? e.dmg.toLocaleString() : 'KB'}</td><td class="num">${e.hp !== null ? pct(e.hp) : '-'}</td></tr>`).join('');
+      <td class="num">${e.dmg ? e.dmg.toLocaleString() : 'KB'}</td><td class="num">${e.hp !== null ? pct(e.hp) : '-'}</td></tr>
+      <tr><td></td><td colspan="3">${mitTags(p, e.boss || [], e.mit || [])}</td></tr>`).join('');
   el.innerHTML = `<h2>死亡レポート</h2>
     <div><b>${esc(displayName(p, d.id))}</b> (${esc(d.job || '')}) — ${fmt(d.t)}
       <span class="chip ${CAT_CLASS[d.cls]}">${esc({ gimmick: 'ギミック', heal: 'ヒール不足', mit: '軽減不足', enrage: '時間切れ', unknown: '不明' }[d.cls])}</span></div>
@@ -1087,7 +1176,7 @@ function renderRecap() {
       <span>バリア</span><span>${d.shieldPct ? d.shieldPct + '%' : 'なし'}</span>
       <span>決め手</span><span>${d.blow ? esc(d.blow.name) + (d.blow.dmg ? ' ' + d.blow.dmg.toLocaleString() : '') + (d.blow.hits ? `（${d.blow.hits}人被弾）` : '') : '-'}</span>
     </div>
-    <div class="tags">軽減: ${d.mits.length || d.enemyMits.length ? d.mits.map((m) => `<span>${esc(m)}</span>`).join('') + d.enemyMits.map((m) => `<span class="mitE">${esc(m)}</span>`).join('') : '<span>なし</span>'}</div>
+    <div style="margin:4px 0"><span class="note">決め手を受けた時の軽減:</span><br>${mitTags(p, (d.recent[d.recent.length - 1] || {}).boss || [], (d.recent[d.recent.length - 1] || {}).mit || [])}</div>
     ${d.vuln.length ? `<div class="tags">デバフ: ${d.vuln.map((m) => `<span class="vuln">${esc(m)}</span>`).join('')}</div>` : ''}
     <table style="margin-top:6px"><tr><th>時刻</th><th>直前の被弾</th><th class="num">ダメージ</th><th class="num">被弾前HP</th></tr>${rows}</table>
     <div style="margin-top:6px"><button id="toDeath">この死亡の5秒前へ</button></div>`;
@@ -1417,6 +1506,7 @@ function draw() {
   }).join('');
   $('#time').textContent = `${fmt(t)} / ${fmt(p.end)}`;
   renderParty(p, partyState);
+  renderHits(false);
 }
 
 function renderParty(p, ps) {
@@ -1425,7 +1515,7 @@ function renderParty(p, ps) {
     el.dataset.pull = String(state.sel); el.dataset.anon = String(state.anon);
     el.innerHTML = ps.map((s) => `<div class="pm" data-id="${s.id}"><span class="job" style="background:linear-gradient(180deg, ${COLORS[s.role]}, #111)">${s.job}</span>
       <span><div>${esc(displayName(p, s.id))}</div><div class="hpb"><i></i></div></span><span class="hpt"></span></div>`).join('');
-    el.querySelectorAll('.pm').forEach((d) => (d.onclick = () => { state.selPlayer = state.selPlayer === d.dataset.id ? null : d.dataset.id; draw(); }));
+    el.querySelectorAll('.pm').forEach((d) => (d.onclick = () => { state.selPlayer = state.selPlayer === d.dataset.id ? null : d.dataset.id; hitsKey = ''; draw(); }));
   }
   ps.forEach((s, i) => {
     const d = el.children[i];
