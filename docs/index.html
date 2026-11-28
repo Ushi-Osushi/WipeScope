@@ -7,6 +7,9 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#0a0c11">
+<script>(function () { var t = 'dark'; try { t = localStorage.getItem('wipescope.theme') || 'dark'; } catch (e) {}
+  if (t === 'auto') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  document.documentElement.dataset.theme = t; })();</script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
 <style>/* WipeScope — visual system
@@ -23,9 +26,30 @@
   --tank: #4a7fe0; --healer: #47a85b; --dps: #c4463f;
   --gimmick: #e38d40; --heal: #55b871; --mit: #6a9ee8; --enrage: #ad8ae2; --unknown: #8d9099;
   --fail: #e85a50; --warn: #e2b44c; --ok: #5cc27a;
+  --hover: #1b1c21; --sel: #1f2025; --btn-hover: #272a30; --btn-line-hover: #4a4e57; --btn-active: #202227; --primary-hover: #d6b46b;
+  --track: #2a2c32; --scroll: #3b3e46; --scroll-hover: #4d515b; --hud-shadow: 0 1px 2px #000; --pop-shadow: 0 12px 32px rgba(0, 0, 0, .5);
+  /* replay canvas */
+  --cv-floor: #1a1c21; --cv-rim: #5d5a52; --cv-ring: rgba(255,255,255,.045); --cv-grid: rgba(255,255,255,.03); --cv-cast: rgba(106,158,232,.35);
+  --cv-text-shadow: rgba(0,0,0,.8); --cv-aoe-edge: 255,226,160; --cv-dmg: 255,220,160; --cv-boss-rim: #e2c27a; --cv-facing: #ffd9a0;
+  --cv-hp-hi: #9df2b8; --cv-hp-mid: #ffd166; --cv-hp-lo: #ff6b6b; --cv-shield: #ffe9a8; --cv-mark: #ffd84d; --cv-wm-yellow: #ffd84d; --cv-wm-red: #ff5c6c; --cv-wm-blue: #5cb8ff; --cv-wm-purple: #c58cff; --cv-wm-alpha: .55;
   --ctl: 30px;
   --font: "BIZ UDPGothic", "Hiragino Sans", "Yu Gothic UI", Meiryo, system-ui, sans-serif;
   --num: "Barlow Condensed", "BIZ UDPGothic", sans-serif;
+}
+/* light theme: same structure, paper-toned surfaces, darker data colours for contrast */
+:root[data-theme=light] {
+  color-scheme: light;
+  --bg: #f4f3ef; --side: #efeee9; --stage: #e7e6e1; --raise: #ffffff; --field: #ffffff;
+  --line: #dad8d1; --line-2: #c3c0b7;
+  --ink: #1c1d20; --dim: #4f5157; --faint: #696b72;
+  --accent: #94742a; --accent-ink: #ffffff;
+  --gimmick: #b85e14; --heal: #2c8446; --mit: #2a67bb; --enrage: #7a52bd; --unknown: #676b74;
+  --fail: #c2342b; --warn: #9a6f0c; --ok: #2b8a4b;
+  --hover: #e8e7e1; --sel: #e3e1d9; --btn-hover: #f3f2ee; --btn-line-hover: #a9a59a; --btn-active: #ebeae5; --primary-hover: #84661f;
+  --track: #d6d4cc; --scroll: #c3c0b7; --scroll-hover: #a9a59a; --hud-shadow: 0 0 3px rgba(255,255,255,.9); --pop-shadow: 0 10px 28px rgba(40, 36, 28, .16);
+  --cv-floor: #faf9f6; --cv-rim: #8c877b; --cv-ring: rgba(0,0,0,.07); --cv-grid: rgba(0,0,0,.045); --cv-cast: rgba(42,103,187,.3);
+  --cv-text-shadow: rgba(255,255,255,.95); --cv-aoe-edge: 190,90,20; --cv-dmg: 150,70,10; --cv-boss-rim: #94742a; --cv-facing: #8a4a10;
+  --cv-hp-hi: #2b9a55; --cv-hp-mid: #c08a10; --cv-hp-lo: #d23a30; --cv-shield: #b8902e; --cv-mark: #b07a00; --cv-wm-yellow: #b08600; --cv-wm-red: #d23a4a; --cv-wm-blue: #2a7fd0; --cv-wm-purple: #8a55c8; --cv-wm-alpha: .8;
 }
 * { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }
@@ -39,11 +63,11 @@ code { font: 12px ui-monospace, SFMono-Regular, Consolas, monospace; color: var(
 /* ---------- controls ---------- */
 button, select, input[type=text] { font: inherit; color: var(--ink); height: var(--ctl); border-radius: 2px; border: 1px solid var(--line-2); }
 button { padding: 0 12px; cursor: pointer; white-space: nowrap; background: var(--raise); }
-button:hover { background: #272a30; border-color: #4a4e57; }
-button:active { background: #202227; }
+button:hover { background: var(--btn-hover); border-color: var(--btn-line-hover); }
+button:active { background: var(--btn-active); }
 button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 700; }
-button.primary:hover { background: #d6b46b; border-color: #d6b46b; }
+button.primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
 button.on { border-color: var(--accent); color: var(--ink); }
 select { padding: 0 28px 0 10px; cursor: pointer; appearance: none;
   background: var(--field) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23a5a6ab'/%3E%3C/svg%3E") no-repeat right 10px center; }
@@ -54,6 +78,10 @@ input[type=text]:focus, select:focus { border-color: var(--accent); outline: non
 input[type=checkbox] { accent-color: var(--accent); width: 14px; height: 14px; margin: 0; }
 label.ck { display: inline-flex; gap: 7px; align-items: center; color: var(--dim); font-size: 12px; cursor: pointer; white-space: nowrap; }
 label.ck:hover { color: var(--ink); }
+.seg { display: inline-flex; border: 1px solid var(--line-2); }
+.seg button { height: 28px; border: 0; border-radius: 0; background: transparent; color: var(--dim); padding: 0 12px; font-size: 12px; }
+.seg button + button { border-left: 1px solid var(--line-2); }
+.seg button.on { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
 .note { color: var(--dim); font-size: 12px; }
 
 /* ---------- layout ---------- */
@@ -93,8 +121,8 @@ main { display: flex; flex-direction: column; min-height: 0; background: var(--s
 .roombar.on { display: block; }
 .pull { display: grid; grid-template-columns: 34px 1fr; column-gap: 10px; padding: 12px 16px 12px 14px; border-bottom: 1px solid var(--line);
   border-left: 3px solid transparent; cursor: pointer; }
-.pull:hover { background: #1b1c21; }
-.pull.sel { background: #1f2025; border-left-color: var(--accent); }
+.pull:hover { background: var(--hover); }
+.pull.sel { background: var(--sel); border-left-color: var(--accent); }
 .pull .no { grid-row: 1 / span 3; font: 600 26px/1 var(--num); color: var(--faint); text-align: right; padding-top: 1px; font-variant-numeric: tabular-nums; }
 .pull.sel .no { color: var(--ink); }
 .pull .top { display: flex; gap: 10px; align-items: baseline; font-size: 11.5px; color: var(--faint); }
@@ -114,12 +142,12 @@ main { display: flex; flex-direction: column; min-height: 0; background: var(--s
 .stage { flex: 1; position: relative; min-height: 0; display: flex; align-items: center; justify-content: center; }
 #cv { display: block; }
 .hud { position: absolute; left: 20px; top: 14px; pointer-events: none; max-width: 52%; }
-.hud .mech { font: 700 19px/1.3 var(--font); color: var(--ink); text-shadow: 0 1px 2px #000; }
-.hud .boss { color: var(--dim); font-size: 12px; margin-top: 2px; text-shadow: 0 1px 2px #000; }
+.hud .mech { font: 700 19px/1.3 var(--font); color: var(--ink); text-shadow: var(--hud-shadow); }
+.hud .boss { color: var(--dim); font-size: 12px; margin-top: 2px; text-shadow: var(--hud-shadow); }
 .casts { position: absolute; right: 20px; top: 14px; width: 240px; pointer-events: none; }
-.cast { margin-bottom: 9px; font-size: 11.5px; color: var(--dim); text-shadow: 0 1px 2px #000; }
+.cast { margin-bottom: 9px; font-size: 11.5px; color: var(--dim); text-shadow: var(--hud-shadow); }
 .cast b { color: var(--ink); font-weight: 700; }
-.cast .bar { height: 3px; margin-top: 4px; background: #2a2c32; }
+.cast .bar { height: 3px; margin-top: 4px; background: var(--track); }
 .cast .bar i { display: block; height: 100%; background: var(--accent); }
 .drop { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: 14px; padding: 0 12%; color: var(--dim); background: var(--stage); }
 .drop.hide { display: none; }
@@ -134,10 +162,10 @@ main { display: flex; flex-direction: column; min-height: 0; background: var(--s
 .speedwrap { position: relative; }
 #speedBtn { min-width: 58px; font: 600 15px var(--num); }
 .speedmenu { position: absolute; bottom: calc(100% + 4px); left: 0; z-index: 25; display: none; flex-direction: column; padding: 4px 0;
-  min-width: 80px; border: 1px solid var(--line-2); background: var(--raise); box-shadow: 0 8px 20px rgba(0, 0, 0, .45); }
+  min-width: 80px; border: 1px solid var(--line-2); background: var(--raise); box-shadow: var(--pop-shadow); }
 .speedmenu.open { display: flex; }
 .speedmenu button { height: 28px; border: 0; border-left: 2px solid transparent; border-radius: 0; background: transparent; text-align: left; font: 600 15px var(--num); }
-.speedmenu button:hover { background: #2a2c32; }
+.speedmenu button:hover { background: var(--hover); }
 .speedmenu button.on { border-left-color: var(--accent); }
 #time { font: 600 16px var(--num); color: var(--ink); min-width: 96px; margin: 0 6px; font-variant-numeric: tabular-nums; }
 #tl { flex: 1; height: 34px; cursor: pointer; display: block; touch-action: none; }
@@ -198,10 +226,10 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
 .party { display: grid; }
 .pm { display: grid; grid-template-columns: 22px 1fr 70px; gap: 10px; align-items: center; padding: 6px 8px 6px 6px; margin: 0 -8px 0 -6px;
   border-left: 2px solid transparent; cursor: pointer; font-size: 12.5px; }
-.pm:hover { background: #1c1d22; }
-.pm.sel { border-left-color: var(--accent); background: #1f2025; }
+.pm:hover { background: var(--hover); }
+.pm.sel { border-left-color: var(--accent); background: var(--sel); }
 .pm .job { width: 22px; height: 22px; line-height: 22px; text-align: center; color: #fff; font-weight: 700; font-size: 12px; }
-.pm .hpb { height: 3px; margin-top: 4px; background: #2a2c32; }
+.pm .hpb { height: 3px; margin-top: 4px; background: var(--track); }
 .pm .hpb i { display: block; height: 100%; }
 .pm .hpt { text-align: right; font: 600 15px var(--num); color: var(--ink); font-variant-numeric: tabular-nums; }
 .pm.dead { opacity: .45; }
@@ -229,12 +257,12 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
 .mt b { font: 600 13px var(--num); color: var(--faint); }
 .hitg { padding: 9px 0 9px 10px; border-top: 1px solid var(--line); border-left: 2px solid transparent; cursor: pointer; }
 .hitg:first-child { border-top: 0; }
-.hitg.now { border-left-color: var(--accent); background: #1d1e23; }
+.hitg.now { border-left-color: var(--accent); background: var(--sel); }
 .hitg .top { display: flex; gap: 10px; align-items: baseline; font-size: 12.5px; }
 .hitg .top .t { min-width: 40px; }
 .hitg .top b { color: var(--ink); }
 .hitg .top .n { margin-left: auto; padding-right: 8px; color: var(--faint); white-space: nowrap; font-size: 11.5px; }
-.hitg .tags { margin: 3px 0 0 50px; }
+.hitg .mts { margin: 3px 0 0 50px; }
 .hitg .who { display: grid; grid-template-columns: 76px 56px 1fr; gap: 1px 8px; font-size: 11.5px; margin: 4px 0 0 50px; color: var(--dim); }
 .hitg .who .d { text-align: right; font: 500 13.5px var(--num); font-variant-numeric: tabular-nums; color: var(--ink); }
 .hitg .who .d.leth { color: var(--fail); font-weight: 700; }
@@ -266,7 +294,7 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
 
 /* ---------- popovers ---------- */
 .pop { position: fixed; right: 12px; top: 52px; width: 410px; max-height: calc(100vh - 72px); overflow: auto; z-index: 20; display: none;
-  background: var(--raise); border: 1px solid var(--line-2); padding: 0 20px 18px; box-shadow: 0 12px 32px rgba(0, 0, 0, .5); }
+  background: var(--raise); border: 1px solid var(--line-2); padding: 0 20px 18px; box-shadow: var(--pop-shadow); }
 .pop.open { display: block; }
 .pop h3 { margin: 0 -20px 4px; padding: 14px 20px 12px; font-size: 14px; font-weight: 700; color: var(--ink); border-bottom: 1px solid var(--line-2); }
 .pop .row { display: flex; gap: 6px; align-items: center; margin: 8px 0; }
@@ -281,14 +309,14 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
 /* ---------- toast ---------- */
 .toast { position: fixed; left: 50%; top: 60px; transform: translateX(-50%); z-index: 30; display: none; padding: 10px 18px;
   background: var(--raise); border: 1px solid var(--line-2); border-top: 2px solid var(--fail); font-weight: 700; color: var(--ink);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, .5); }
+  box-shadow: var(--pop-shadow); }
 
 /* ---------- scrollbars ---------- */
-* { scrollbar-width: thin; scrollbar-color: #3b3e46 transparent; }
+* { scrollbar-width: thin; scrollbar-color: var(--scroll) transparent; }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: #3b3e46; }
-::-webkit-scrollbar-thumb:hover { background: #4d515b; }
+::-webkit-scrollbar-thumb { background: var(--scroll); }
+::-webkit-scrollbar-thumb:hover { background: var(--scroll-hover); }
 
 /* ---------- mobile tabs (hidden on desktop) ---------- */
 .mtabs { display: none; }
@@ -435,6 +463,8 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
 </div>
 <div id="optPanel" class="pop">
   <h3>表示の設定</h3>
+  <div class="row" style="justify-content:space-between;margin:12px 0 10px"><span>テーマ</span>
+    <span class="seg" id="themeSeg"><button data-v="dark">ダーク</button><button data-v="light">ライト</button><button data-v="auto">端末に合わせる</button></span></div>
   <label class="ck"><input type="checkbox" id="autoplay" checked> ワイプしたら自動で再生する</label>
   <label class="ck"><input type="checkbox" id="anon"> 名前を伏せる（ジョブの頭文字＋番号で表示）</label>
 </div>
@@ -1364,11 +1394,34 @@ const COLORS = { tank: '#4a7fe0', healer: '#47a85b', dps: '#c4463f' };
 const CAT_CLASS = { gimmick: 'c-gimmick', heal: 'c-heal', mit: 'c-mit', enrage: 'c-enrage', unknown: 'c-unknown', clear: 'c-clear' };
 // canvas colours come from the same CSS tokens as the page
 const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const CV = {
-  stage: cssVar('--stage'), ink: cssVar('--ink'), label: cssVar('--dim'), fail: cssVar('--fail'), accent: cssVar('--accent'),
-  floor: '#1a1c21', rim: '#5d5a52', ring: 'rgba(255,255,255,.045)', grid: 'rgba(255,255,255,.03)',
-  track: '#24262c', castTick: 'rgba(106,158,232,.35)', font: '"BIZ UDPGothic", sans-serif',
-};
+const CV = { font: '"BIZ UDPGothic", sans-serif' };
+function refreshCV() {
+  Object.assign(CV, {
+    stage: cssVar('--stage'), ink: cssVar('--ink'), label: cssVar('--dim'), fail: cssVar('--fail'), warn: cssVar('--warn'), accent: cssVar('--accent'),
+    floor: cssVar('--cv-floor'), rim: cssVar('--cv-rim'), ring: cssVar('--cv-ring'), grid: cssVar('--cv-grid'), track: cssVar('--track'),
+    castTick: cssVar('--cv-cast'), shadow: cssVar('--cv-text-shadow'), aoeEdge: cssVar('--cv-aoe-edge'), dmg: cssVar('--cv-dmg'),
+    bossRim: cssVar('--cv-boss-rim'), facing: cssVar('--cv-facing'), hpHi: cssVar('--cv-hp-hi'), hpMid: cssVar('--cv-hp-mid'), hpLo: cssVar('--cv-hp-lo'),
+    shield: cssVar('--cv-shield'), mark: cssVar('--cv-mark'), wmYellow: cssVar('--cv-wm-yellow'),
+    wmRed: cssVar('--cv-wm-red'), wmBlue: cssVar('--cv-wm-blue'), wmPurple: cssVar('--cv-wm-purple'), wmAlpha: +cssVar('--cv-wm-alpha') || 0.55,
+  });
+}
+refreshCV();
+// theme: dark / light / follow the device
+const themeMQ = matchMedia('(prefers-color-scheme: light)');
+function themePref() { try { return localStorage.getItem('wipescope.theme') || 'dark'; } catch (e) { return 'dark'; } }
+function applyTheme() {
+  const pref = themePref();
+  document.documentElement.dataset.theme = pref === 'auto' ? (themeMQ.matches ? 'light' : 'dark') : pref;
+  document.querySelectorAll('#themeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.v === pref));
+  refreshCV();
+  if (typeof draw === 'function') { try { draw(); drawTimeline(); } catch (e) { /* not ready yet */ } }
+}
+document.querySelectorAll('#themeSeg button').forEach((b) => (b.onclick = () => {
+  try { localStorage.setItem('wipescope.theme', b.dataset.v); } catch (e) { /* ignore */ }
+  applyTheme();
+}));
+themeMQ.addEventListener('change', () => { if (themePref() === 'auto') applyTheme(); });
+document.querySelectorAll('#themeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.v === themePref()));
 // arena of the selected pull (shape/size come from content data or are inferred from positions)
 let ARENA = { shape: 'circle', x: 100, y: 100, r: 20 };
 const arenaHW = () => (ARENA.shape === 'rect' ? ARENA.hw : ARENA.r);
@@ -2407,7 +2460,7 @@ function renderHits(force) {
       }).join('');
       return `<div class="hitg" data-t="${g.t}">
         <div class="top"><span class="t">${fmt(g.t)}</span><b>${esc(g.name)}</b><span class="n">${hits.length}人</span></div>
-        <div class="tags">${bossTags}${partyTags || (bossTags ? '' : '<span class="mt mk-none">軽減なし</span>')}</div>
+        <div class="mts">${bossTags}${partyTags || (bossTags ? '' : '<span class="mt mk-none">軽減なし</span>')}</div>
         <div class="who">${rows}</div></div>`;
     }).join('');
     el.querySelectorAll('.hitg').forEach((d) => (d.onclick = () => { unfollow(); hitsUserScrollUntil = performance.now() + 5000; seek(+d.dataset.t - 2000); }));
@@ -2668,10 +2721,10 @@ function draw() {
   const a = state.analyses[state.sel];
   const t = state.t;
   // waymarks
-  const WM = { 0: ['A', '#ff5c6c'], 1: ['B', '#ffd84d'], 2: ['C', '#5cb8ff'], 3: ['D', '#c58cff'], 4: ['1', '#ff5c6c'], 5: ['2', '#ffd84d'], 6: ['3', '#5cb8ff'], 7: ['4', '#c58cff'] };
+  const WM = { 0: ['A', CV.wmRed], 1: ['B', CV.wmYellow], 2: ['C', CV.wmBlue], 3: ['D', CV.wmPurple], 4: ['1', CV.wmRed], 5: ['2', CV.wmYellow], 6: ['3', CV.wmBlue], 7: ['4', CV.wmPurple] };
   for (const [k, w] of Object.entries(p.waymarks || {})) {
     const [lab, col] = WM[k] || ['?', '#999'];
-    ctx.globalAlpha = 0.55; ctx.strokeStyle = col; ctx.lineWidth = 2;
+    ctx.globalAlpha = CV.wmAlpha; ctx.strokeStyle = col; ctx.lineWidth = 2;
     ctx.beginPath();
     if (+k < 4) ctx.arc(X(w.x), Y(w.y), L(1.1), 0, Math.PI * 2); else ctx.rect(X(w.x) - L(1), Y(w.y) - L(1), L(2), L(2));
     ctx.stroke(); ctx.fillStyle = col; ctx.font = 'bold 12px sans-serif'; ctx.fillText(lab, X(w.x), Y(w.y));
@@ -2691,7 +2744,7 @@ function draw() {
     if (!selfCentered) continue;
     if (shapePath(sh, c.x, c.y, c.h)) {
       const k = Math.min(1, (t - c.t) / Math.max(1, end - c.t));
-      ctx.fillStyle = `rgba(255,120,40,${0.10 + 0.22 * k})`; ctx.strokeStyle = `rgba(255,214,140,${0.5 + 0.4 * k})`; ctx.lineWidth = 1.5;
+      ctx.fillStyle = `rgba(255,120,40,${0.10 + 0.22 * k})`; ctx.strokeStyle = `rgba(${CV.aoeEdge},${0.5 + 0.4 * k})`; ctx.lineWidth = 1.5;
       ctx.fill('evenodd'); ctx.stroke();
     }
   }
@@ -2715,7 +2768,7 @@ function draw() {
       const isBad = DB.oopsy[g.id] && /Warn|Fail/.test(DB.oopsy[g.id].cat) && hits.some((h) => h.dmg > 0);
       if (cx !== null && shapePath(sh, cx, cy, g.sh, hitDir)) {
         ctx.fillStyle = isBad ? `rgba(230,50,40,${0.45 * alpha})` : `rgba(255,110,30,${0.38 * alpha})`;
-        ctx.strokeStyle = `rgba(255,226,160,${0.85 * alpha})`; ctx.lineWidth = 1.6;
+        ctx.strokeStyle = `rgba(${CV.aoeEdge},${0.85 * alpha})`; ctx.lineWidth = 1.6;
         ctx.fill('evenodd'); ctx.stroke();
       }
     }
@@ -2751,12 +2804,12 @@ function draw() {
     const rr = big ? 1.8 : 0.8;
     ctx.fillStyle = big ? 'rgba(150,40,36,.9)' : 'rgba(150,40,36,.5)';
     ctx.beginPath(); ctx.arc(X(q.x), Y(q.y), L(rr), 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = big ? '#e2c27a' : 'rgba(226,194,122,.5)'; ctx.lineWidth = big ? 2 : 1; ctx.stroke();
+    ctx.strokeStyle = CV.bossRim; ctx.globalAlpha = big ? 1 : 0.5; ctx.lineWidth = big ? 2 : 1; ctx.stroke(); ctx.globalAlpha = 1;
     const [dx, dy] = dirVec(q.h || 0);
-    ctx.strokeStyle = '#ffd9a0'; ctx.lineWidth = 2;
+    ctx.strokeStyle = CV.facing; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(X(q.x), Y(q.y)); ctx.lineTo(X(q.x + dx * rr * 1.6), Y(q.y + dy * rr * 1.6)); ctx.stroke();
     if (big) {
-      ctx.fillStyle = '#ff9f8f'; ctx.font = `700 12px ${CV.font}`;
+      ctx.fillStyle = CV.fail; ctx.font = `700 12px ${CV.font}`;
       ctx.fillText(e.name, X(q.x), Y(q.y - rr - 1));
     }
   }
@@ -2777,25 +2830,25 @@ function draw() {
     ctx.fillStyle = COLORS[role];
     ctx.beginPath(); ctx.arc(X(q.x), Y(q.y), L(r), 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = CV.stage; ctx.lineWidth = 1.5; ctx.stroke();
-    if (state.selPlayer === id) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.stroke(); }
+    if (state.selPlayer === id) { ctx.strokeStyle = CV.ink; ctx.lineWidth = 2.5; ctx.stroke(); }
     const [dx, dy] = dirVec(q.h || 0);
     ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(X(q.x + dx * r * 0.4), Y(q.y + dy * r * 0.4)); ctx.lineTo(X(q.x + dx * r * 1.6), Y(q.y + dy * r * 1.6)); ctx.stroke();
     // hp arc
     if (q.mhp && !dead) {
       const k = Math.max(0, Math.min(1, q.hp / q.mhp));
-      ctx.strokeStyle = k > 0.5 ? '#9df2b8' : k > 0.25 ? '#ffd166' : '#ff6b6b'; ctx.lineWidth = 2.5;
+      ctx.strokeStyle = k > 0.5 ? CV.hpHi : k > 0.25 ? CV.hpMid : CV.hpLo; ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.arc(X(q.x), Y(q.y), L(r) + 3, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k); ctx.stroke();
-      if (q.sh) { ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(X(q.x), Y(q.y), L(r) + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, q.sh / 100)); ctx.stroke(); }
+      if (q.sh) { ctx.strokeStyle = CV.shield; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(X(q.x), Y(q.y), L(r) + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, q.sh / 100)); ctx.stroke(); }
     }
     ctx.shadowColor = 'rgba(0,0,0,.8)'; ctx.shadowBlur = 2;
     ctx.fillStyle = '#fff';
     ctx.font = `700 ${Math.max(10, Math.round(L(r) * 1.15))}px ${CV.font}`;
     ctx.fillText(jobKana(job), X(q.x), Y(q.y) + 0.5);
-    ctx.fillStyle = dead ? CV.fail : CV.ink; ctx.font = `11px ${CV.font}`;
+    ctx.shadowColor = CV.shadow; ctx.fillStyle = dead ? CV.fail : CV.ink; ctx.font = `11px ${CV.font}`;
     ctx.fillText((dead ? '✕ ' : '') + displayName(p, id).split(' ')[0], X(q.x), Y(q.y + r + 1.2));
     if (marks[id]) {
-      ctx.fillStyle = '#ffd84d'; ctx.font = 'bold 11px sans-serif';
+      ctx.fillStyle = CV.mark; ctx.font = 'bold 11px sans-serif';
       ctx.fillText('◆' + marks[id].id.replace(/^0+/, ''), X(q.x), Y(q.y - r - 1.2));
     }
     ctx.shadowBlur = 0;
@@ -2810,7 +2863,7 @@ function draw() {
     for (const h of g.hits) {
       if (!(h.dmg > 0) || h.tx === null) continue;
       const lethal = h.hp !== null && h.dmg >= h.hp;
-      ctx.fillStyle = lethal ? `rgba(255,90,100,${1 - age / 1200})` : `rgba(255,220,160,${1 - age / 1200})`;
+      ctx.fillStyle = lethal ? `rgba(255,90,100,${1 - age / 1200})` : `rgba(${CV.dmg},${1 - age / 1200})`;
       ctx.fillText((h.dmg >= 1e6 ? (h.dmg / 1e6).toFixed(1) + 'M' : h.dmg.toLocaleString()), X(h.tx + 1.8), Y(h.ty - 1.5 - age / 500));
     }
   }
@@ -2862,12 +2915,12 @@ function drawTimeline() {
   for (const c of p.casts) if (c.dur > 1) tctx.fillRect(xs(c.t), 13, Math.max(1, xs(c.dur * 1000)), 8);
   for (const i of a.issues) {
     const x = xs(i.t);
-    if (i.sev === 'warn') { tctx.fillStyle = '#ffc24b'; tctx.fillRect(x - 0.5, 4, 1.5, 7); }
-    if (i.sev === 'fail') { tctx.fillStyle = '#ff4d5e'; tctx.fillRect(x - 1, 2, 2.5, 9); }
+    if (i.sev === 'warn') { tctx.fillStyle = CV.warn; tctx.fillRect(x - 0.5, 4, 1.5, 7); }
+    if (i.sev === 'fail') { tctx.fillStyle = CV.fail; tctx.fillRect(x - 1, 2, 2.5, 9); }
   }
   for (const d of a.deaths) {
     const x = xs(d.t);
-    tctx.fillStyle = d.synthetic ? '#ff8a95' : '#fff';
+    tctx.fillStyle = d.synthetic ? CV.fail : CV.ink;
     tctx.beginPath(); tctx.moveTo(x - 4, 24); tctx.lineTo(x + 4, 24); tctx.lineTo(x, 32); tctx.closePath(); tctx.fill();
   }
   if (a.root) { tctx.strokeStyle = CV.accent; tctx.lineWidth = 1.5; tctx.strokeRect(xs(a.root.t) - 4, 1, 8, 32); }

@@ -7,6 +7,9 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#0a0c11">
+<script>(function () { var t = 'dark'; try { t = localStorage.getItem('wipescope.theme') || 'dark'; } catch (e) {}
+  if (t === 'auto') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  document.documentElement.dataset.theme = t; })();</script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
 <style>/*CSS*/</style>
@@ -111,6 +114,8 @@
 </div>
 <div id="optPanel" class="pop">
   <h3>表示の設定</h3>
+  <div class="row" style="justify-content:space-between;margin:12px 0 10px"><span>テーマ</span>
+    <span class="seg" id="themeSeg"><button data-v="dark">ダーク</button><button data-v="light">ライト</button><button data-v="auto">端末に合わせる</button></span></div>
   <label class="ck"><input type="checkbox" id="autoplay" checked> ワイプしたら自動で再生する</label>
   <label class="ck"><input type="checkbox" id="anon"> 名前を伏せる（ジョブの頭文字＋番号で表示）</label>
 </div>
@@ -130,11 +135,34 @@ const COLORS = { tank: '#4a7fe0', healer: '#47a85b', dps: '#c4463f' };
 const CAT_CLASS = { gimmick: 'c-gimmick', heal: 'c-heal', mit: 'c-mit', enrage: 'c-enrage', unknown: 'c-unknown', clear: 'c-clear' };
 // canvas colours come from the same CSS tokens as the page
 const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const CV = {
-  stage: cssVar('--stage'), ink: cssVar('--ink'), label: cssVar('--dim'), fail: cssVar('--fail'), accent: cssVar('--accent'),
-  floor: '#1a1c21', rim: '#5d5a52', ring: 'rgba(255,255,255,.045)', grid: 'rgba(255,255,255,.03)',
-  track: '#24262c', castTick: 'rgba(106,158,232,.35)', font: '"BIZ UDPGothic", sans-serif',
-};
+const CV = { font: '"BIZ UDPGothic", sans-serif' };
+function refreshCV() {
+  Object.assign(CV, {
+    stage: cssVar('--stage'), ink: cssVar('--ink'), label: cssVar('--dim'), fail: cssVar('--fail'), warn: cssVar('--warn'), accent: cssVar('--accent'),
+    floor: cssVar('--cv-floor'), rim: cssVar('--cv-rim'), ring: cssVar('--cv-ring'), grid: cssVar('--cv-grid'), track: cssVar('--track'),
+    castTick: cssVar('--cv-cast'), shadow: cssVar('--cv-text-shadow'), aoeEdge: cssVar('--cv-aoe-edge'), dmg: cssVar('--cv-dmg'),
+    bossRim: cssVar('--cv-boss-rim'), facing: cssVar('--cv-facing'), hpHi: cssVar('--cv-hp-hi'), hpMid: cssVar('--cv-hp-mid'), hpLo: cssVar('--cv-hp-lo'),
+    shield: cssVar('--cv-shield'), mark: cssVar('--cv-mark'), wmYellow: cssVar('--cv-wm-yellow'),
+    wmRed: cssVar('--cv-wm-red'), wmBlue: cssVar('--cv-wm-blue'), wmPurple: cssVar('--cv-wm-purple'), wmAlpha: +cssVar('--cv-wm-alpha') || 0.55,
+  });
+}
+refreshCV();
+// theme: dark / light / follow the device
+const themeMQ = matchMedia('(prefers-color-scheme: light)');
+function themePref() { try { return localStorage.getItem('wipescope.theme') || 'dark'; } catch (e) { return 'dark'; } }
+function applyTheme() {
+  const pref = themePref();
+  document.documentElement.dataset.theme = pref === 'auto' ? (themeMQ.matches ? 'light' : 'dark') : pref;
+  document.querySelectorAll('#themeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.v === pref));
+  refreshCV();
+  if (typeof draw === 'function') { try { draw(); drawTimeline(); } catch (e) { /* not ready yet */ } }
+}
+document.querySelectorAll('#themeSeg button').forEach((b) => (b.onclick = () => {
+  try { localStorage.setItem('wipescope.theme', b.dataset.v); } catch (e) { /* ignore */ }
+  applyTheme();
+}));
+themeMQ.addEventListener('change', () => { if (themePref() === 'auto') applyTheme(); });
+document.querySelectorAll('#themeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.v === themePref()));
 // arena of the selected pull (shape/size come from content data or are inferred from positions)
 let ARENA = { shape: 'circle', x: 100, y: 100, r: 20 };
 const arenaHW = () => (ARENA.shape === 'rect' ? ARENA.hw : ARENA.r);
@@ -1173,7 +1201,7 @@ function renderHits(force) {
       }).join('');
       return `<div class="hitg" data-t="${g.t}">
         <div class="top"><span class="t">${fmt(g.t)}</span><b>${esc(g.name)}</b><span class="n">${hits.length}人</span></div>
-        <div class="tags">${bossTags}${partyTags || (bossTags ? '' : '<span class="mt mk-none">軽減なし</span>')}</div>
+        <div class="mts">${bossTags}${partyTags || (bossTags ? '' : '<span class="mt mk-none">軽減なし</span>')}</div>
         <div class="who">${rows}</div></div>`;
     }).join('');
     el.querySelectorAll('.hitg').forEach((d) => (d.onclick = () => { unfollow(); hitsUserScrollUntil = performance.now() + 5000; seek(+d.dataset.t - 2000); }));
@@ -1434,10 +1462,10 @@ function draw() {
   const a = state.analyses[state.sel];
   const t = state.t;
   // waymarks
-  const WM = { 0: ['A', '#ff5c6c'], 1: ['B', '#ffd84d'], 2: ['C', '#5cb8ff'], 3: ['D', '#c58cff'], 4: ['1', '#ff5c6c'], 5: ['2', '#ffd84d'], 6: ['3', '#5cb8ff'], 7: ['4', '#c58cff'] };
+  const WM = { 0: ['A', CV.wmRed], 1: ['B', CV.wmYellow], 2: ['C', CV.wmBlue], 3: ['D', CV.wmPurple], 4: ['1', CV.wmRed], 5: ['2', CV.wmYellow], 6: ['3', CV.wmBlue], 7: ['4', CV.wmPurple] };
   for (const [k, w] of Object.entries(p.waymarks || {})) {
     const [lab, col] = WM[k] || ['?', '#999'];
-    ctx.globalAlpha = 0.55; ctx.strokeStyle = col; ctx.lineWidth = 2;
+    ctx.globalAlpha = CV.wmAlpha; ctx.strokeStyle = col; ctx.lineWidth = 2;
     ctx.beginPath();
     if (+k < 4) ctx.arc(X(w.x), Y(w.y), L(1.1), 0, Math.PI * 2); else ctx.rect(X(w.x) - L(1), Y(w.y) - L(1), L(2), L(2));
     ctx.stroke(); ctx.fillStyle = col; ctx.font = 'bold 12px sans-serif'; ctx.fillText(lab, X(w.x), Y(w.y));
@@ -1457,7 +1485,7 @@ function draw() {
     if (!selfCentered) continue;
     if (shapePath(sh, c.x, c.y, c.h)) {
       const k = Math.min(1, (t - c.t) / Math.max(1, end - c.t));
-      ctx.fillStyle = `rgba(255,120,40,${0.10 + 0.22 * k})`; ctx.strokeStyle = `rgba(255,214,140,${0.5 + 0.4 * k})`; ctx.lineWidth = 1.5;
+      ctx.fillStyle = `rgba(255,120,40,${0.10 + 0.22 * k})`; ctx.strokeStyle = `rgba(${CV.aoeEdge},${0.5 + 0.4 * k})`; ctx.lineWidth = 1.5;
       ctx.fill('evenodd'); ctx.stroke();
     }
   }
@@ -1481,7 +1509,7 @@ function draw() {
       const isBad = DB.oopsy[g.id] && /Warn|Fail/.test(DB.oopsy[g.id].cat) && hits.some((h) => h.dmg > 0);
       if (cx !== null && shapePath(sh, cx, cy, g.sh, hitDir)) {
         ctx.fillStyle = isBad ? `rgba(230,50,40,${0.45 * alpha})` : `rgba(255,110,30,${0.38 * alpha})`;
-        ctx.strokeStyle = `rgba(255,226,160,${0.85 * alpha})`; ctx.lineWidth = 1.6;
+        ctx.strokeStyle = `rgba(${CV.aoeEdge},${0.85 * alpha})`; ctx.lineWidth = 1.6;
         ctx.fill('evenodd'); ctx.stroke();
       }
     }
@@ -1517,12 +1545,12 @@ function draw() {
     const rr = big ? 1.8 : 0.8;
     ctx.fillStyle = big ? 'rgba(150,40,36,.9)' : 'rgba(150,40,36,.5)';
     ctx.beginPath(); ctx.arc(X(q.x), Y(q.y), L(rr), 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = big ? '#e2c27a' : 'rgba(226,194,122,.5)'; ctx.lineWidth = big ? 2 : 1; ctx.stroke();
+    ctx.strokeStyle = CV.bossRim; ctx.globalAlpha = big ? 1 : 0.5; ctx.lineWidth = big ? 2 : 1; ctx.stroke(); ctx.globalAlpha = 1;
     const [dx, dy] = dirVec(q.h || 0);
-    ctx.strokeStyle = '#ffd9a0'; ctx.lineWidth = 2;
+    ctx.strokeStyle = CV.facing; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(X(q.x), Y(q.y)); ctx.lineTo(X(q.x + dx * rr * 1.6), Y(q.y + dy * rr * 1.6)); ctx.stroke();
     if (big) {
-      ctx.fillStyle = '#ff9f8f'; ctx.font = `700 12px ${CV.font}`;
+      ctx.fillStyle = CV.fail; ctx.font = `700 12px ${CV.font}`;
       ctx.fillText(e.name, X(q.x), Y(q.y - rr - 1));
     }
   }
@@ -1543,25 +1571,25 @@ function draw() {
     ctx.fillStyle = COLORS[role];
     ctx.beginPath(); ctx.arc(X(q.x), Y(q.y), L(r), 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = CV.stage; ctx.lineWidth = 1.5; ctx.stroke();
-    if (state.selPlayer === id) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.stroke(); }
+    if (state.selPlayer === id) { ctx.strokeStyle = CV.ink; ctx.lineWidth = 2.5; ctx.stroke(); }
     const [dx, dy] = dirVec(q.h || 0);
     ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(X(q.x + dx * r * 0.4), Y(q.y + dy * r * 0.4)); ctx.lineTo(X(q.x + dx * r * 1.6), Y(q.y + dy * r * 1.6)); ctx.stroke();
     // hp arc
     if (q.mhp && !dead) {
       const k = Math.max(0, Math.min(1, q.hp / q.mhp));
-      ctx.strokeStyle = k > 0.5 ? '#9df2b8' : k > 0.25 ? '#ffd166' : '#ff6b6b'; ctx.lineWidth = 2.5;
+      ctx.strokeStyle = k > 0.5 ? CV.hpHi : k > 0.25 ? CV.hpMid : CV.hpLo; ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.arc(X(q.x), Y(q.y), L(r) + 3, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k); ctx.stroke();
-      if (q.sh) { ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(X(q.x), Y(q.y), L(r) + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, q.sh / 100)); ctx.stroke(); }
+      if (q.sh) { ctx.strokeStyle = CV.shield; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(X(q.x), Y(q.y), L(r) + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, q.sh / 100)); ctx.stroke(); }
     }
     ctx.shadowColor = 'rgba(0,0,0,.8)'; ctx.shadowBlur = 2;
     ctx.fillStyle = '#fff';
     ctx.font = `700 ${Math.max(10, Math.round(L(r) * 1.15))}px ${CV.font}`;
     ctx.fillText(jobKana(job), X(q.x), Y(q.y) + 0.5);
-    ctx.fillStyle = dead ? CV.fail : CV.ink; ctx.font = `11px ${CV.font}`;
+    ctx.shadowColor = CV.shadow; ctx.fillStyle = dead ? CV.fail : CV.ink; ctx.font = `11px ${CV.font}`;
     ctx.fillText((dead ? '✕ ' : '') + displayName(p, id).split(' ')[0], X(q.x), Y(q.y + r + 1.2));
     if (marks[id]) {
-      ctx.fillStyle = '#ffd84d'; ctx.font = 'bold 11px sans-serif';
+      ctx.fillStyle = CV.mark; ctx.font = 'bold 11px sans-serif';
       ctx.fillText('◆' + marks[id].id.replace(/^0+/, ''), X(q.x), Y(q.y - r - 1.2));
     }
     ctx.shadowBlur = 0;
@@ -1576,7 +1604,7 @@ function draw() {
     for (const h of g.hits) {
       if (!(h.dmg > 0) || h.tx === null) continue;
       const lethal = h.hp !== null && h.dmg >= h.hp;
-      ctx.fillStyle = lethal ? `rgba(255,90,100,${1 - age / 1200})` : `rgba(255,220,160,${1 - age / 1200})`;
+      ctx.fillStyle = lethal ? `rgba(255,90,100,${1 - age / 1200})` : `rgba(${CV.dmg},${1 - age / 1200})`;
       ctx.fillText((h.dmg >= 1e6 ? (h.dmg / 1e6).toFixed(1) + 'M' : h.dmg.toLocaleString()), X(h.tx + 1.8), Y(h.ty - 1.5 - age / 500));
     }
   }
@@ -1628,12 +1656,12 @@ function drawTimeline() {
   for (const c of p.casts) if (c.dur > 1) tctx.fillRect(xs(c.t), 13, Math.max(1, xs(c.dur * 1000)), 8);
   for (const i of a.issues) {
     const x = xs(i.t);
-    if (i.sev === 'warn') { tctx.fillStyle = '#ffc24b'; tctx.fillRect(x - 0.5, 4, 1.5, 7); }
-    if (i.sev === 'fail') { tctx.fillStyle = '#ff4d5e'; tctx.fillRect(x - 1, 2, 2.5, 9); }
+    if (i.sev === 'warn') { tctx.fillStyle = CV.warn; tctx.fillRect(x - 0.5, 4, 1.5, 7); }
+    if (i.sev === 'fail') { tctx.fillStyle = CV.fail; tctx.fillRect(x - 1, 2, 2.5, 9); }
   }
   for (const d of a.deaths) {
     const x = xs(d.t);
-    tctx.fillStyle = d.synthetic ? '#ff8a95' : '#fff';
+    tctx.fillStyle = d.synthetic ? CV.fail : CV.ink;
     tctx.beginPath(); tctx.moveTo(x - 4, 24); tctx.lineTo(x + 4, 24); tctx.lineTo(x, 32); tctx.closePath(); tctx.fill();
   }
   if (a.root) { tctx.strokeStyle = CV.accent; tctx.lineWidth = 1.5; tctx.strokeRect(xs(a.root.t) - 4, 1, 8, 32); }
