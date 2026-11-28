@@ -395,21 +395,21 @@
       const dmgHits = g.hits.filter((h) => h.dmg > 0 || h.kind === 'dmg');
       if (!o) continue;
       if (o.cat === 'damageFail' && dmgHits.length) {
-        add({ t: g.t, sev: 'fail', type: 'gimmick', ability: g.name, id: g.id, who: dmgHits.map((h) => h.tgt),
+        add({ t: g.t, sev: 'fail', type: 'gimmick', ability: g.name, id: g.id, who: dmgHits.map((h) => h.tgt), cause: '失敗判定の技が発動', facts: [`${dmgHits.length}人に被弾`],
           text: `${g.name} が発動（失敗判定）: ${dmgHits.length}人に被弾` });
       } else if (o.cat === 'damageWarn') {
-        for (const h of dmgHits) add({ t: g.t, sev: 'warn', type: 'gimmick', ability: g.name, id: g.id, who: [h.tgt],
+        for (const h of dmgHits) add({ t: g.t, sev: 'warn', type: 'gimmick', ability: g.name, id: g.id, who: [h.tgt], cause: '避けるべき攻撃に被弾',
           text: `${nm(h.tgt)} が回避可能な ${g.name} に被弾` });
       } else if ((o.cat === 'shareWarn' || o.cat === 'shareFail') && dmgHits.length > 1) {
         add({ t: g.t, sev: o.cat === 'shareFail' ? 'fail' : 'warn', type: 'gimmick', ability: g.name, id: g.id,
-          who: dmgHits.map((h) => h.tgt), text: `${g.name} を${dmgHits.length}人で受けた（1人で受ける技）` });
+          who: dmgHits.map((h) => h.tgt), cause: '1人で受ける技を複数人で受けた', facts: [`${dmgHits.length}人で受けた`], text: `${g.name} を${dmgHits.length}人で受けた（1人で受ける技）` });
       } else if (o.cat === 'soloWarn' || o.cat === 'soloFail') {
-        if (dmgHits.length === 1) add({ t: g.t, sev: 'warn', type: 'gimmick', ability: g.name, id: g.id, who: [dmgHits[0].tgt],
+        if (dmgHits.length === 1) add({ t: g.t, sev: 'warn', type: 'gimmick', ability: g.name, id: g.id, who: [dmgHits[0].tgt], cause: '頭割りを1人で受けた',
           text: `${g.name} を${nm(dmgHits[0].tgt)}が1人で受けた（頭割り）` });
       } else if (o.cat === 'stack') {
         const n = dmgHits.length;
         if (n > 0 && n < o.need) add({ t: g.t, sev: 'fail', type: 'gimmick', ability: g.name, id: g.id,
-          who: dmgHits.map((h) => h.tgt), text: `${g.name} の頭割り人数不足（${n}/${o.need}人）` });
+          who: dmgHits.map((h) => h.tgt), cause: '頭割りの人数不足', facts: [`${n}/${o.need}人`], text: `${g.name} の頭割り人数不足（${n}/${o.need}人）` });
       }
     }
     const gainCats = {};
@@ -418,9 +418,9 @@
       if (!s.on || !s.enemy) continue;
       const o = gainCats[s.sid];
       if (o) add({ t: s.t, sev: o.cat === 'gainsEffectFail' ? 'fail' : 'warn', type: 'gimmick', ability: s.name,
-        who: [s.tgt], text: `${nm(s.tgt)} に ${s.name} が付与` });
+        who: [s.tgt], cause: `${s.name}が付いた`, text: `${nm(s.tgt)} に ${s.name} が付与` });
       if (s.sid === '8D1' && s.cnt === '05') add({ t: s.t, sev: 'fail', type: 'gimmick', ability: s.name,
-        who: [s.tgt], text: `${nm(s.tgt)} の ${s.name} が5スタック` });
+        who: [s.tgt], cause: `${s.name}が5スタック`, text: `${nm(s.tgt)} の ${s.name} が5スタック` });
     }
 
     // ---- enrage assessment (signals, not names) ----
@@ -524,7 +524,8 @@
       const kb = [...evs].reverse().find((e) => e.t >= d.t - 4000 && oopsy[e.id] && oopsy[e.id].cat === 'knockback');
       const lastPos = sampleAt(pos, d.t);
       const distC = lastPos ? Math.hypot(lastPos[1] - ARENA.x, lastPos[2] - ARENA.y) : 0;
-      let cls = 'unknown', reason = '';
+      let cls = 'unknown', reason = '', cause = '';
+      const facts = [];
       const o = blowEv ? (oopsy[blowEv.id] || null) : null;
       const n = g ? g.hits.filter((h) => h.dmg > 0).length : 0;
       const shp = blowEv ? shapes[blowEv.id] : null;
@@ -533,51 +534,59 @@
       const sameTwice = blowEv && !multiNormal ? dmgEvs.filter((e) => e.id === blowEv.id && e.t >= blowEv.t - 3000).length >= 2 : false;
       const isFail = o && o.cat === 'damageFail';
       const st2 = stats && blowEv ? stats[blowEv.id] : null;
+      const ratio = mhp && hpBefore !== null ? hpBefore / mhp : 1;
+      const pct = (x) => `${Math.round(x * 100)}%`;
+      const nMit = ma.player.filter((x) => x.kind !== 'shield').length + ma.boss.length;
+      const nSh = ma.player.filter((x) => x.kind === 'shield').length;
+      const set = (c, k, ...f) => { cls = c; cause = k; facts.push(...f.filter(Boolean)); };
       if (!blowEv && kb) {
-        cls = 'gimmick'; reason = distC >= ARENA.r - 1.5 ? `${kb.name} のノックバックで壁（場外）に飛ばされて死亡` : `${kb.name} のノックバック後に死亡`;
+        if (distC >= ARENA.r - 1.5) set('gimmick', 'ノックバックで場外（壁）', `${kb.name} で飛ばされた`);
+        else set('gimmick', 'ノックバック後に死亡', `${kb.name} で飛ばされた`);
       } else if (!blowEv) {
-        cls = 'gimmick'; reason = distC >= ARENA.r - 1.5 ? '場外（壁）に触れて死亡' : '直前の被ダメージなし（即死デバフ・ギミック処理失敗の疑い）';
+        if (distC >= ARENA.r - 1.5) set('gimmick', '場外（壁）に接触');
+        else set('gimmick', '即死・ギミック処理失敗の疑い', '直前に被ダメージなし');
       } else if (isFail) {
-        cls = 'gimmick'; reason = `失敗判定の ${blowEv.name} で死亡`;
-      } else if (g && g.hits.filter((h) => h.dmg > 0).length >= 2 && enrageOf(g).verdict === 'enrage') {
-        cls = 'enrage'; reason = `${blowEv.name}（${blowEv.dmg.toLocaleString()}）＝時間切れ`;
-      } else if (g && g.hits.filter((h) => h.dmg > 0).length >= 2 && enrageOf(g).verdict === 'fail' && blowEv.dmg >= (mhp || 1) * 1.5) {
-        cls = 'gimmick'; reason = `${blowEv.name} で全滅（失敗による全滅技）`;
+        set('gimmick', '失敗判定の技で死亡');
+      } else if (g && n >= 2 && enrageOf(g).verdict === 'enrage') {
+        set('enrage', '時間切れ（全滅技）');
+      } else if (g && n >= 2 && enrageOf(g).verdict === 'fail' && blowEv.dmg >= (mhp || 1) * 1.5) {
+        set('gimmick', '失敗による全滅技');
       } else if (o && o.cat === 'damageWarn') {
-        cls = 'gimmick'; reason = `避けるべき ${blowEv.name} に当たって死亡`;
+        set('gimmick', '避けるべき攻撃に被弾');
       } else if (o && o.cat === 'stack' && n < o.need) {
-        cls = 'gimmick'; reason = `${blowEv.name} の頭割り人数不足（${n}/${o.need}人）`;
+        set('gimmick', '頭割りの人数不足', `${n}/${o.need}人で受けた`);
       } else if (o && (o.cat === 'shareWarn' || o.cat === 'shareFail') && n > 1) {
-        cls = 'gimmick'; reason = `1人で受ける ${blowEv.name} を${n}人で受けた`;
+        set('gimmick', '1人で受ける技を複数人で受けた', `${n}人で受けた`);
       } else if (o && (o.cat === 'soloWarn') && n === 1) {
-        cls = 'gimmick'; reason = `頭割りの ${blowEv.name} を1人で受けた`;
+        set('gimmick', '頭割りを1人で受けた');
       } else if (sameTwice) {
-        cls = 'gimmick'; reason = `${blowEv.name} を短時間に2回受けた（二重被弾）`;
+        set('gimmick', '同じ攻撃を2回受けた（二重被弾）');
       } else if (mhp && blowEv.dmg >= mhp * 1.5) {
-        cls = 'gimmick'; reason = `${blowEv.name} で最大HPの${(blowEv.dmg / mhp).toFixed(1)}倍のダメージ（軽減では耐えられない＝処理ミス・位置ミスの疑い）`;
+        set('gimmick', '軽減では耐えられないダメージ', `最大HPの${(blowEv.dmg / mhp).toFixed(1)}倍`, '処理ミス・位置ミスの疑い');
       } else if (n >= 5 || raidwide) {
-        const ratio = mhp ? hpBefore / mhp : 1;
-        if (ratio < 0.8) {
-          cls = 'heal'; reason = `全体攻撃 ${blowEv.name} の直前にHPが ${(ratio * 100).toFixed(0)}% しかなかった`;
-        } else {
-          const nMit = ma.player.filter((x) => x.kind !== 'shield').length + ma.boss.length;
-          const nSh = ma.player.filter((x) => x.kind === 'shield').length;
-          cls = 'mit'; reason = `HP ${(ratio * 100).toFixed(0)}% から全体攻撃 ${blowEv.name}（${blowEv.dmg.toLocaleString()}）で死亡。軽減 ${nMit}個・バリア ${nSh}個`;
-          if (st2 && st2.mitAvg !== null && st2.mitAvg !== undefined) reason += `（この技を受けるときの普段の軽減は平均 ${st2.mitAvg.toFixed(1)}個）`;
-          if (st2 && st2.median && st2.count >= 4) reason += `（この技の普段の被ダメ中央値 ${Math.round(st2.median).toLocaleString()} → 今回 ${blowEv.dmg >= st2.median ? '+' : ''}${Math.round((blowEv.dmg / st2.median - 1) * 100)}%）`;
+        if (ratio < 0.8) set('heal', 'ヒール不足（全体攻撃の前にHPが減っていた）', `被弾前HP ${pct(ratio)}`);
+        else {
+          set('mit', '軽減不足（全体攻撃）', `被弾前HP ${pct(ratio)}`, `軽減 ${nMit}個・バリア ${nSh}個`,
+            st2 && st2.mitAvg != null ? `この技を受けるときの普段の軽減は平均 ${st2.mitAvg.toFixed(1)}個` : '',
+            st2 && st2.median && st2.count >= 4 ? `被ダメが普段（${Math.round(st2.median).toLocaleString()}）より ${blowEv.dmg >= st2.median ? '+' : ''}${Math.round((blowEv.dmg / st2.median - 1) * 100)}%` : '');
         }
       } else if (role(d.id) === 'tank' && n === 1 && (!st2 || st2.tankRatio >= 0.8)) {
-        cls = 'mit'; reason = `タンク単体攻撃 ${blowEv.name}（${blowEv.dmg.toLocaleString()}）を軽減 ${mits.length}個で受けて死亡`;
+        set('mit', '軽減不足（タンク強攻撃）', `軽減 ${nMit}個・バリア ${nSh}個`);
+      } else if (mhp && blowEv.dmg > mhp * 1.05) {
+        set('gimmick', '最大HPを超えるダメージ', `${n}人被弾`, '担当外・位置ミスの疑い');
+      } else if (st2 && st2.nMedian >= 2 && n < st2.nMedian) {
+        set('gimmick', '頭割りの人数不足の疑い', `普段 ${st2.nMedian}人 → 今回 ${n}人`);
+      } else if (st2 && st2.median && st2.count >= 4 && blowEv.dmg > st2.median * 1.3) {
+        set('mit', '軽減不足の疑い', `被ダメが普段（${Math.round(st2.median).toLocaleString()}）より ${Math.round((blowEv.dmg / st2.median - 1) * 100)}% 多い`);
+      } else if (ratio < 0.6) {
+        set('heal', 'ヒール不足（HPが低い状態で被弾）', `被弾前HP ${pct(ratio)}`);
       } else {
-        const ratio = mhp ? hpBefore / mhp : 1;
-        if (mhp && blowEv.dmg > mhp * 1.05) { cls = 'gimmick'; reason = `${blowEv.name} で最大HPを超えるダメージ（担当外・位置ミスの疑い, ${n}人被弾）`; }
-        else if (st2 && st2.nMedian >= 2 && n < st2.nMedian) { cls = 'gimmick'; reason = `${blowEv.name} を受けた人数が普段より少ない（普段 ${st2.nMedian}人 → 今回 ${n}人、頭割り不足の疑い）`; }
-        else if (st2 && st2.median && st2.count >= 4 && blowEv.dmg > st2.median * 1.3) { cls = 'mit'; reason = `${blowEv.name} の被ダメが普段（中央値 ${Math.round(st2.median).toLocaleString()}）より ${Math.round((blowEv.dmg / st2.median - 1) * 100)}% 多い（軽減不足の疑い）`; }
-        else if (ratio < 0.6) { cls = 'heal'; reason = `HP ${(ratio * 100).toFixed(0)}% の状態で ${blowEv.name} を受けた`; }
-        else { cls = 'gimmick'; reason = `${blowEv.name} で死亡（${n}人被弾）`; }
+        set('gimmick', 'ギミックで被弾', `${n}人被弾`);
       }
+      const abilityName = blowEv ? blowEv.name : (kb ? kb.name : '');
+      reason = (abilityName ? `${abilityName}: ` : '') + cause + (facts.length ? `（${facts.join('、')}）` : '');
       deathReports.push({
-        t: d.t, id: d.id, name: nm(d.id), job: jobs[d.id], synthetic: !!d.synthetic, cls, reason,
+        t: d.t, id: d.id, name: nm(d.id), job: jobs[d.id], synthetic: !!d.synthetic, cls, reason, cause, facts, ability: abilityName,
         blow: blowEv ? { name: blowEv.name, id: blowEv.id, dmg: blowEv.dmg, t: blowEv.t, hits: n } : (kb ? { name: kb.name, id: kb.id, dmg: 0, t: kb.t, hits: 0 } : null),
         hpBefore, mhp, shieldPct, mits, enemyMits: [...new Set(enemyMits)], vuln: [...new Set(vuln.map((v) => v.name))],
         recent: evs.filter((e) => e.dmg > 0 || (oopsy[e.id] && oopsy[e.id].cat === 'knockback')).slice(-8)
@@ -586,7 +595,7 @@
       });
     }
     for (const r of deathReports) {
-      if (!r.synthetic) add({ t: r.t, sev: 'death', type: r.cls, who: [r.id], text: `${r.name} 死亡: ${r.reason}`, death: r });
+      if (!r.synthetic) add({ t: r.t, sev: 'death', type: r.cls, who: [r.id], ability: r.ability, cause: r.cause, facts: r.facts, text: `${r.name} 死亡: ${r.reason}`, death: r });
     }
     issues.sort((a, b) => a.t - b.t);
     // merge duplicate issue lines (same text within 300ms)
@@ -634,10 +643,30 @@
       }
     }
     if (root && !root.mech) root.mech = (lastCastBefore(root.t) || {}).name || '';
+    // structured verdict for display: who / cause / ability / when / details / outcome
+    let card;
+    if (category === 'clear') card = { who: 'all', cause: 'クリア', facts: [] };
+    else if (fbIsEnrage) {
+      const b = fbEnr.boss;
+      const f = [];
+      if (b) f.push(`ボス残りHP ${b.pct.toFixed(1)}%（${Math.round(b.hp).toLocaleString()}）`);
+      if (fbEnr.shortSec) f.push(`推定 約${fbEnr.shortSec.toFixed(1)}秒分の火力不足`);
+      if (firstDeath && firstDeath.t < fb.t - 5000) f.push(`${fmt(firstDeath.t)} の最初の死亡以降、人数が減って火力が落ちていた可能性`);
+      card = { who: 'all', cause: '時間切れ（DPS不足）', ability: fb.name, t: fb.t, facts: f,
+        related: firstDeath && firstDeath.t < fb.t - 5000 ? { t: firstDeath.t, who: [firstDeath.id], cause: firstDeath.cause, ability: firstDeath.ability } : null };
+    } else if (root) {
+      card = { who: root.who || [], cause: root.cause || root.text, ability: root.ability || '', mech: root.mech || '', t: root.t,
+        facts: (root.facts || []).slice(), outcome: fb && root.t < fb.t - 1000 ? `${fmt(fb.t)} ${fb.name} で全滅` : '' };
+      if (root.death) {
+        const dd = root.death;
+        if (dd.blow && dd.blow.dmg) card.facts.unshift(`ダメージ ${dd.blow.dmg.toLocaleString()}${dd.mhp ? `（最大HP ${dd.mhp.toLocaleString()}）` : ''}`);
+      }
+    } else if (fb) card = { who: 'all', cause: '全滅', ability: fb.name, t: fb.t, facts: [] };
+    else card = { who: [], cause: '原因を特定できませんでした', facts: ['途中リセットの可能性'] };
     // furthest boss/phase reached
     return {
       category, categoryLabel: category === 'clear' ? 'クリア' : CLS_LABEL[category] || category,
-      headline, root, chain, issues: merged, deaths: deathReports,
+      headline, card, root, chain, issues: merged, deaths: deathReports,
       finalBlow: fb ? { t: fb.t, name: fb.name, id: fb.id, n: finalBlow.lethal.length, enrage: fbEnr } : null,
       lastBoss: phaseAt(pull.end), lastMech: (lastCastBefore(pull.end) || {}).name || '', duration: pull.end,
       groups,

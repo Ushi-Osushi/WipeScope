@@ -234,6 +234,56 @@ button.on, #shareBtn.on { background: linear-gradient(180deg, #46608a, #263752);
 [hidden] { display: none !important; }
 .mtabs { display: none; }
 #tl { touch-action: none; }
+/* verdict card */
+.vcard { display: grid; grid-template-columns: 58px 1fr; gap: 6px 10px; margin-top: 10px; padding: 10px 12px;
+  border: 1px solid rgba(214, 179, 106, .35); border-radius: 3px; background: rgba(0, 0, 0, .25); }
+.vcard .k { color: var(--dim); font-size: 11px; letter-spacing: .1em; padding-top: 2px; white-space: nowrap; }
+.vcard .v { font-size: 13px; min-width: 0; }
+.vcard .cause { font-size: 15px; font-weight: 700; color: #fff4d6; line-height: 1.4; }
+.vcard .abil { color: #ffd9a0; font-weight: 700; }
+.vcard .mech { color: var(--dim); font-size: 11px; margin-left: 6px; }
+.vcard ul { margin: 0; padding-left: 16px; }
+.vcard li { margin: 1px 0; }
+.vcard .outcome { color: #ff9b8f; }
+.vcard .jump { font-size: 11px; padding: 1px 8px; margin-left: 8px; }
+.who-c { display: inline-flex; align-items: center; gap: 4px; margin: 1px 6px 1px 0; padding: 1px 7px 1px 2px; border-radius: 12px;
+  background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .12); font-size: 12px; white-space: nowrap; }
+.who-c i { font-style: normal; width: 18px; height: 18px; line-height: 18px; text-align: center; border-radius: 50%; color: #fff;
+  font-weight: 700; font-size: 11px; text-shadow: 0 1px 1px #000; }
+.who-c.all { padding-left: 7px; color: #ffd9a0; }
+.vmeta { color: var(--dim); font-size: 11px; margin-top: 8px; }
+.crow { display: grid; grid-template-columns: 46px 12px 1fr; gap: 6px; padding: 5px 2px; border-bottom: 1px solid rgba(140, 116, 68, .22); cursor: pointer; font-size: 12px; }
+.crow:hover { background: rgba(214, 179, 106, .07); }
+.crow .t { color: var(--dim); font-variant-numeric: tabular-nums; }
+.crow .c { font-weight: 700; color: #fff4d6; }
+.crow .a { color: #ffd9a0; }
+.pull .pc { margin-top: 3px; font-size: 12px; }
+.pull .pc b { color: #fff4d6; }
+.pull .pa { font-size: 11px; color: #ffd9a0; }
+
+/* collapsible panels */
+details.fold { border-bottom: 1px solid rgba(140, 116, 68, .45); }
+details.fold > summary, details.sub > summary { list-style: none; cursor: pointer; user-select: none; }
+details.fold > summary::-webkit-details-marker, details.sub > summary::-webkit-details-marker { display: none; }
+details.fold > summary {
+  font-family: "Noto Serif JP", serif; font-weight: 700; color: var(--gold3); font-size: 13px; letter-spacing: .12em;
+  padding: 8px 14px 7px; background: linear-gradient(90deg, rgba(214, 179, 106, .18), rgba(214, 179, 106, .04) 70%, transparent);
+  text-shadow: 0 1px 0 #000; position: sticky; top: 0; z-index: 2; backdrop-filter: blur(4px);
+}
+details.fold > summary::before, details.sub > summary::before { content: "▸"; color: var(--gold); display: inline-block; width: 1.1em; transition: transform .15s; }
+details.fold[open] > summary::before, details.sub[open] > summary::before { transform: rotate(90deg); }
+details.fold > summary:hover { color: #fff; }
+details.fold > summary span { font-weight: 500; letter-spacing: .04em; margin-left: 4px; }
+.fold-b { padding: 10px 14px 12px; }
+details.sub { margin-top: 10px; }
+details.sub > summary { font-family: "Noto Serif JP", serif; font-weight: 700; color: var(--gold3); font-size: 12px; letter-spacing: .1em;
+  padding: 4px 0; border-bottom: 1px solid rgba(140, 116, 68, .35); margin-bottom: 6px; }
+.scrollbox { position: relative; max-height: 46vh; overflow-y: auto; overscroll-behavior: contain; border: 1px solid rgba(140, 116, 68, .3);
+  border-radius: 3px; background: rgba(0, 0, 0, .18); scroll-behavior: auto; }
+#issues.scrollbox { max-height: 34vh; padding: 2px; }
+.filters .ck { margin-left: auto; font-size: 11px; }
+.filters { align-items: center; flex-wrap: wrap; }
+
 /* ===== smartphone / narrow screens ===== */
 @media (max-width: 820px) {
   html, body { height: auto; }
@@ -268,6 +318,7 @@ button.on, #shareBtn.on { background: linear-gradient(180deg, #46608a, #263752);
   button, select { padding: 7px 12px; }
   .pm { grid-template-columns: 34px 1fr 64px; }
   .issue { padding: 7px 4px; }
+  .scrollbox { max-height: 60vh; }
 }
 </style>
 </head>
@@ -308,18 +359,24 @@ button.on, #shareBtn.on { background: linear-gradient(180deg, #46608a, #263752);
   </main>
   <nav class="mtabs" id="mtabs"><button data-tab="info" class="on">判定・詳細</button><button data-tab="list">トライ一覧</button></nav>
   <div class="right" id="right">
-    <section class="verdict" id="verdict"><h2>判定</h2><div class="note">ログを開くとトライごとの判定が表示されます。</div></section>
-    <section><h2>パーティ</h2><div class="party" id="party"></div></section>
-    <section id="hitsSec"><h2>被弾と軽減</h2>
-      <div class="legend"><span class="mt mk-boss">ボスへのデバフ</span><span class="mt mk-party">パーティ軽減</span><span class="mt mk-shield">バリア</span><span class="mt mk-self">個人の軽減</span></div>
-      <div class="filters" id="hitFilters"><button data-f="near" class="on">いまの前後</button><button data-f="raid">全体攻撃だけ</button><button data-f="sel">選んだ人</button></div>
-      <div id="hits"><div class="note">ログを開くと、被弾ごとの軽減が表示されます。</div></div>
-    </section>
-    <section class="recap" id="recap"><h2>死亡レポート</h2><div class="note">タイムラインや一覧の死亡をクリック</div></section>
-    <section><h2>出来事</h2>
-      <div class="filters" id="filters"><button data-f="all" class="on">すべて</button><button data-f="fail">失敗</button><button data-f="death">死亡</button><button data-f="warn">注意</button></div>
-      <div id="issues"></div>
-    </section>
+    <details class="fold" data-fold="verdict" open><summary>判定<span id="verdictTitle"></span></summary>
+      <div class="fold-b verdict" id="verdict"><div class="note">ログを開くとトライごとの判定が表示されます。</div></div></details>
+    <details class="fold" data-fold="party" open><summary>パーティ</summary>
+      <div class="fold-b"><div class="party" id="party"></div></div></details>
+    <details class="fold" data-fold="hits" open><summary>被弾と軽減</summary>
+      <div class="fold-b" id="hitsSec">
+        <div class="legend"><span class="mt mk-boss">ボスへのデバフ</span><span class="mt mk-party">パーティ軽減</span><span class="mt mk-shield">バリア</span><span class="mt mk-self">個人の軽減</span></div>
+        <div class="filters" id="hitFilters"><button data-f="all" class="on">時系列</button><button data-f="raid">全体攻撃だけ</button><button data-f="sel">選んだ人</button>
+          <label class="ck" title="再生に合わせてリストを自動でスクロールします"><input type="checkbox" id="hitsFollow" checked> 再生に追従</label></div>
+        <div id="hits" class="scrollbox"><div class="note">ログを開くと、被弾ごとの軽減が表示されます。</div></div>
+      </div></details>
+    <details class="fold" data-fold="recap" open><summary>死亡レポート</summary>
+      <div class="fold-b recap" id="recap"><div class="note">タイムラインや一覧の死亡をクリック</div></div></details>
+    <details class="fold" data-fold="issues" open><summary>出来事</summary>
+      <div class="fold-b">
+        <div class="filters" id="filters"><button data-f="all" class="on">すべて</button><button data-f="fail">失敗</button><button data-f="death">死亡</button><button data-f="warn">注意</button></div>
+        <div id="issues" class="scrollbox"></div>
+      </div></details>
     <section class="note">
       判定はログからの自動推定です。範囲攻撃の形はゲームデータからの推定で、実際と違うことがあります。
       回避可能技・失敗技の分類は cactbot（Apache-2.0）の oopsyraidsy データを参考にしています。
@@ -1111,8 +1168,8 @@ function renderPullList() {
     d.className = 'pull' + (i === state.sel ? ' sel' : '');
     d.innerHTML = `<div class="top"><b>#${p.index}</b> ${esc(p.startLocal.slice(11, 16))} · ${fmt(p.end)}
       <span class="chip ${CAT_CLASS[a.category] || 'c-unknown'}">${esc(a.categoryLabel)}</span></div>
-      <div class="hl">${esc(anonText(p, a.headline))}</div>
-      <div class="note">${esc(a.lastBoss)}${a.lastMech ? ' / ' + esc(a.lastMech) : ''}</div>`;
+      <div class="pc">${a.card && a.card.who ? whoChips(p, a.card.who === 'all' ? 'all' : a.card.who.slice(0, 2)) : ''}<b>${esc((a.card && a.card.cause) || a.headline)}</b></div>
+      <div class="pa">${a.card && a.card.ability ? esc(a.card.ability) + ' · ' : ''}<span class="note">${esc(a.lastBoss)}${a.lastMech ? ' / ' + esc(a.lastMech) : ''}</span></div>`;
     d.onclick = () => { unfollow(); selectPull(i, false); if (isNarrow()) { setTab('info'); window.scrollTo({ top: 0, behavior: 'smooth' }); } };
     el.appendChild(d);
   });
@@ -1132,29 +1189,66 @@ function selectPull(i, autoplay) {
 }
 
 // ---------- verdict / issues / recap ----------
+const roleOf = (job) => ROLE[job] || 'dps';
+function whoChips(p, who) {
+  if (who === 'all') return '<span class="who-c all">全員</span>';
+  if (!who || !who.length) return '<span class="note">—</span>';
+  return who.map((id) => {
+    const job = p.jobs[id] || '?';
+    return `<span class="who-c"><i style="background:${COLORS[roleOf(job)]}">${esc(jobKana(job))}</i>${esc(displayName(p, id).split(' ')[0])}</span>`;
+  }).join('');
+}
 function renderVerdict() {
   const p = state.pulls[state.sel], a = state.analyses[state.sel];
   const counts = { fail: 0, warn: 0, death: 0 };
   for (const i of a.issues) counts[i.sev] = (counts[i.sev] || 0) + 1;
-  const chain = (a.chain || []).slice(0, 6).map((c) =>
-    `<div class="issue" data-t="${c.t}"><span class="t">${fmt(c.t)}</span><span class="dot d-${c.sev}"></span><span>${esc(anonText(p, c.text))}</span></div>`).join('');
-  $('#verdict').innerHTML = `<h2>判定 #${p.index}（${esc(p.startLocal)}）</h2>
-    <div class="cat"><span class="chip ${CAT_CLASS[a.category]}" style="font-size:14px;padding:2px 10px">${esc(a.categoryLabel)}</span></div>
-    <div class="head">${esc(anonText(p, a.headline))}</div>
-    <div class="meta">到達: ${esc(a.lastBoss)}${a.lastMech ? ' / ' + esc(a.lastMech) : ''} · 戦闘時間 ${fmt(a.duration)}<br>
-    失敗 ${counts.fail} · 注意 ${counts.warn} · 死亡 ${counts.death}</div>
+  const c = a.card || { who: [], cause: a.headline, facts: [] };
+  const rows = [];
+  rows.push(`<div class="k">誰が</div><div class="v">${whoChips(p, c.who)}</div>`);
+  rows.push(`<div class="k">原因</div><div class="v cause">${esc(c.cause || '')}</div>`);
+  if (c.ability) rows.push(`<div class="k">技</div><div class="v"><span class="abil">${esc(c.ability)}</span>${c.mech && c.mech !== c.ability ? `<span class="mech">ギミック: ${esc(c.mech)}</span>` : ''}</div>`);
+  if (c.t !== undefined) rows.push(`<div class="k">時刻</div><div class="v">${fmt(c.t)}<button class="jump" data-t="${c.t}">ここを見る</button></div>`);
+  if (c.facts && c.facts.length) rows.push(`<div class="k">詳細</div><div class="v"><ul>${c.facts.map((f) => `<li>${esc(anonText(p, f))}</li>`).join('')}</ul></div>`);
+  if (c.related) rows.push(`<div class="k">きっかけ</div><div class="v">${whoChips(p, c.related.who)} ${esc(c.related.cause || '')}${c.related.ability ? ` <span class="abil">${esc(c.related.ability)}</span>` : ''}<button class="jump" data-t="${c.related.t}">${fmt(c.related.t)}</button></div>`);
+  if (c.outcome) rows.push(`<div class="k">結末</div><div class="v outcome">${esc(c.outcome)}</div>`);
+  const chain = (a.chain || []).slice(0, 8).map((x) =>
+    `<div class="crow" data-t="${x.t}"><span class="t">${fmt(x.t)}</span><span class="dot d-${x.sev}"></span>
+      <span>${whoChips(p, x.who)}<span class="c">${esc(x.cause || x.text)}</span>${x.ability ? ` <span class="a">${esc(x.ability)}</span>` : ''}</span></div>`).join('');
+  $('#verdictTitle').textContent = ` #${p.index}（${p.startLocal.slice(5, 16)}）`;
+  $('#verdict').innerHTML = `<div><span class="chip ${CAT_CLASS[a.category]}" style="font-size:14px;padding:2px 12px">${esc(a.categoryLabel)}</span></div>
+    <div class="vcard">${rows.join('')}</div>
+    <div class="vmeta">到達: ${esc(a.lastBoss)}${a.lastMech ? ' / ' + esc(a.lastMech) : ''} · 戦闘時間 ${fmt(a.duration)} · 失敗 ${counts.fail} · 注意 ${counts.warn} · 死亡 ${counts.death}</div>
     ${enrageBox(a)}
-    ${chain ? `<h2 style="margin-top:10px">全滅までの流れ</h2>${chain}` : ''}`;
-  $('#verdict').querySelectorAll('.issue').forEach((d) => (d.onclick = () => { unfollow(); seek(+d.dataset.t - 5000); }));
+    ${chain ? subFold('chain', '全滅までの流れ', chain) : ''}`;
+  bindSubFolds($('#verdict'));
+  $('#verdict').querySelectorAll('[data-t]').forEach((d) => (d.onclick = (ev) => { ev.stopPropagation(); unfollow(); seek(+d.dataset.t - 5000); }));
 }
+
+// open/closed state of panels is remembered per browser
+const foldState = (() => { try { return JSON.parse(localStorage.getItem('wipescope.folds') || '{}') || {}; } catch (e) { return {}; } })();
+const saveFolds = () => { try { localStorage.setItem('wipescope.folds', JSON.stringify(foldState)); } catch (e) { /* ignore */ } };
+function subFold(key, title, body) {
+  const open = foldState[key] !== false;
+  return `<details class="sub" data-fold="${key}"${open ? ' open' : ''}><summary>${title}</summary>${body}</details>`;
+}
+function bindSubFolds(root) {
+  root.querySelectorAll('details[data-fold]').forEach((d) => d.addEventListener('toggle', () => { foldState[d.dataset.fold] = d.open; saveFolds(); }));
+}
+document.querySelectorAll('details.fold').forEach((d) => {
+  if (foldState[d.dataset.fold] === false) d.open = false;
+  d.addEventListener('toggle', () => {
+    foldState[d.dataset.fold] = d.open; saveFolds();
+    if (d.dataset.fold === 'hits' && d.open) { hitsKey = ''; renderHits(true); }
+  });
+});
 
 function enrageBox(a) {
   const e = a.finalBlow && a.finalBlow.enrage;
-  if (!e || (!e.evidence.length && !e.boss)) return '';
+  if (!e || e.verdict === 'no' || (!e.evidence.length && !e.boss)) return '';
   const label = e.verdict === 'enrage' ? `時間切れと判定（確度${e.score >= 5 ? '高' : '中'}）` : e.verdict === 'fail' ? '時間切れではなく、ギミック失敗による全滅技と判定' : '時間切れではないと判定';
   const boss = e.boss ? `<div>ボス残りHP ${e.boss.pct.toFixed(1)}%（${Math.round(e.boss.hp).toLocaleString()}）${e.verdict === 'enrage' && e.shortSec ? ` · 推定 約${e.shortSec.toFixed(1)}秒分の火力不足` : ''}</div>` : '';
-  return `<h2 style="margin-top:10px">全滅技 ${esc(a.finalBlow.name)} の判定</h2><div class="note" style="color:var(--text)">${label}</div>${boss}
-    <ul style="margin:4px 0 0 18px;padding:0" class="note">${e.evidence.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
+  return subFold('enrage', `全滅技 ${esc(a.finalBlow.name)} の判定`, `<div class="note" style="color:var(--text)">${label}</div>${boss}
+    <ul style="margin:4px 0 0 18px;padding:0" class="note">${e.evidence.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`);
 }
 
 function mitTag(p, m, count) {
@@ -1167,59 +1261,77 @@ function mitTags(p, boss, mine) {
   const order = { boss: 0, party: 1, shield: 2, self: 3 };
   return all.sort((a, b) => order[a.kind] - order[b.kind]).map((m) => mitTag(p, m)).join('');
 }
-let hitFilter = 'near', hitsKey = '';
+let hitFilter = 'all', hitsKey = '', hitsNowT = null, hitsUserScrollUntil = 0;
 document.querySelectorAll('#hitFilters button').forEach((b) => (b.onclick = () => {
   hitFilter = b.dataset.f; hitsKey = '';
   document.querySelectorAll('#hitFilters button').forEach((x) => x.classList.toggle('on', x === b));
   renderHits(true);
 }));
-// hits (grouped by ability use) with the mitigations each target had at that moment
+// the user scrolling the list pauses auto-follow for a few seconds
+['wheel', 'touchmove', 'pointerdown'].forEach((ev) => $('#hits').addEventListener(ev, () => { hitsUserScrollUntil = performance.now() + 5000; }, { passive: true }));
+$('#hitsFollow').onchange = () => { hitsUserScrollUntil = 0; updateHitsNow(true); };
+function hitGroupsFor(a) {
+  const groups = a.groups.filter((g) => g.hits.some((h) => h.dmg > 0) && (hitFilter === 'sel' || !/^(攻撃|attack)$/.test(g.name)));
+  if (hitFilter === 'raid') return groups.filter((g) => g.hits.filter((h) => h.dmg > 0).length >= 5);
+  if (hitFilter === 'sel') { const who = state.selPlayer; return who ? groups.filter((g) => g.hits.some((h) => h.tgt === who && h.dmg > 0)) : []; }
+  return groups;
+}
+// whole-pull timeline of hits (rendered once per pull/filter), with the mitigations each target had
 function renderHits(force) {
   const p = state.pulls[state.sel], a = state.analyses[state.sel];
   const el = $('#hits');
   if (!p || !a) return;
-  const groups = a.groups.filter((g) => g.hits.some((h) => h.dmg > 0) && (hitFilter === 'sel' || !/^(攻撃|attack)$/.test(g.name)));
-  let list;
-  if (hitFilter === 'near') {
-    let i = groups.findIndex((g) => g.t > state.t);
-    if (i < 0) i = groups.length;
-    list = groups.slice(Math.max(0, i - 5), i + 2);
-  } else if (hitFilter === 'raid') {
-    list = groups.filter((g) => g.hits.filter((h) => h.dmg > 0).length >= 5);
-  } else {
-    const who = state.selPlayer;
-    list = who ? groups.filter((g) => g.hits.some((h) => h.tgt === who && h.dmg > 0)) : [];
-  }
-  const nowG = [...groups].reverse().find((g) => g.t <= state.t);
-  const key = hitFilter + '|' + state.sel + '|' + list.map((g) => g.t).join(',') + '|' + (nowG ? nowG.t : '') + '|' + state.selPlayer + '|' + state.anon;
-  if (!force && key === hitsKey) return;
-  hitsKey = key;
-  if (!list.length) {
-    el.innerHTML = `<div class="note">${hitFilter === 'sel' ? 'パーティ一覧またはフィールドで人を選んでください。' : '該当する被弾はありません。'}</div>`;
-    return;
-  }
-  el.innerHTML = list.map((g) => {
-    const hits = g.hits.filter((h) => h.dmg > 0 && (hitFilter !== 'sel' || h.tgt === state.selPlayer));
-    const mm = hits.map((h) => ({ h, m: WS.mitsAt(p, h.tgt, g.t) }));
-    // shared: boss debuffs (same for everyone) + statuses that every target had
-    const boss = mm.length ? mm[0].m.boss : [];
-    const count = {};
-    for (const x of mm) for (const n of new Set(x.m.player.map((y) => y.name))) count[n] = (count[n] || 0) + 1;
-    const partyTags = Object.entries(count).filter(([n]) => WS.MIT_INFO[n] !== 'self')
-      .sort((x, y) => y[1] - x[1]).map(([n, c]) => mitTag(p, { name: n, kind: WS.MIT_INFO[n] }, hits.length > 1 ? `${c}/${hits.length}` : 0)).join('');
-    const bossTags = boss.map((m) => mitTag(p, Object.assign({}, m, { kind: 'boss' }))).join('');
-    const rows = mm.map(({ h, m }) => {
-      const leth = h.hp !== null && h.dmg >= h.hp;
-      const self = m.player.filter((x) => x.kind === 'self' || (hits.length === 1 && x.kind !== 'self'));
-      const hpPct = h.mhp ? Math.round(h.hp / h.mhp * 100) + '%' : '';
-      return `<span>${esc(displayName(p, h.tgt).split(' ')[0])}</span><span class="d${leth ? ' leth' : ''}" title="被弾前HP ${hpPct}">${h.dmg >= 1e6 ? (h.dmg / 1e6).toFixed(1) + 'M' : h.dmg.toLocaleString()}</span><span>${self.map((x) => mitTag(p, x)).join('') || (leth ? '<span class="note">戦闘不能</span>' : '')}</span>`;
+  const fold = el.closest('details');
+  if (fold && !fold.open) return;
+  const key = hitFilter + '|' + state.sel + '|' + state.selPlayer + '|' + state.anon + '|' + a.groups.length;
+  if (force || key !== hitsKey) {
+    hitsKey = key; hitsNowT = null;
+    const list = hitGroupsFor(a);
+    if (!list.length) {
+      el.innerHTML = `<div class="note" style="padding:8px">${hitFilter === 'sel' ? 'パーティ一覧またはフィールドで人を選んでください。' : '該当する被弾はありません。'}</div>`;
+      return;
+    }
+    el.innerHTML = list.map((g) => {
+      const hits = g.hits.filter((h) => h.dmg > 0 && (hitFilter !== 'sel' || h.tgt === state.selPlayer));
+      const mm = hits.map((h) => ({ h, m: WS.mitsAt(p, h.tgt, g.t) }));
+      const boss = mm.length ? mm[0].m.boss : [];
+      const count = {};
+      for (const x of mm) for (const n of new Set(x.m.player.map((y) => y.name))) count[n] = (count[n] || 0) + 1;
+      const partyTags = Object.entries(count).filter(([n]) => WS.MIT_INFO[n] !== 'self')
+        .sort((x, y) => y[1] - x[1]).map(([n, c]) => mitTag(p, { name: n, kind: WS.MIT_INFO[n] }, hits.length > 1 ? `${c}/${hits.length}` : 0)).join('');
+      const bossTags = boss.map((m) => mitTag(p, Object.assign({}, m, { kind: 'boss' }))).join('');
+      const rows = mm.map(({ h, m }) => {
+        const leth = h.hp !== null && h.dmg >= h.hp;
+        const self = m.player.filter((x) => x.kind === 'self' || (hits.length === 1 && x.kind !== 'self'));
+        const hpPct = h.mhp ? Math.round(h.hp / h.mhp * 100) + '%' : '';
+        return `<span>${esc(displayName(p, h.tgt).split(' ')[0])}</span><span class="d${leth ? ' leth' : ''}" title="被弾前HP ${hpPct}">${h.dmg >= 1e6 ? (h.dmg / 1e6).toFixed(1) + 'M' : h.dmg.toLocaleString()}</span><span>${self.map((x) => mitTag(p, x)).join('') || (leth ? '<span class="note">戦闘不能</span>' : '')}</span>`;
+      }).join('');
+      return `<div class="hitg" data-t="${g.t}">
+        <div class="top"><span class="t">${fmt(g.t)}</span><b>${esc(g.name)}</b><span class="n">${hits.length}人</span></div>
+        <div style="margin:3px 0 0 50px">${bossTags}${partyTags || (bossTags ? '' : '<span class="mt mk-none">軽減なし</span>')}</div>
+        <div class="who">${rows}</div></div>`;
     }).join('');
-    return `<div class="hitg${nowG === g ? ' now' : ''}" data-t="${g.t}">
-      <div class="top"><span class="t">${fmt(g.t)}</span><b>${esc(g.name)}</b><span class="n">${hits.length}人</span></div>
-      <div style="margin:3px 0 0 50px">${bossTags}${partyTags || (bossTags ? '' : '<span class="mt mk-none">軽減なし</span>')}</div>
-      <div class="who">${rows}</div></div>`;
-  }).join('');
-  el.querySelectorAll('.hitg').forEach((d) => (d.onclick = () => { unfollow(); seek(+d.dataset.t - 2000); }));
+    el.querySelectorAll('.hitg').forEach((d) => (d.onclick = () => { unfollow(); hitsUserScrollUntil = performance.now() + 5000; seek(+d.dataset.t - 2000); }));
+  }
+  updateHitsNow(force);
+}
+// mark the hit at the playhead and keep it in view (inside the box only, never the page)
+function updateHitsNow(force) {
+  const el = $('#hits');
+  const items = el.querySelectorAll('.hitg');
+  if (!items.length) return;
+  let cur = null;
+  for (const d of items) { if (+d.dataset.t <= state.t) cur = d; else break; }
+  const t = cur ? +cur.dataset.t : -1;
+  if (!force && t === hitsNowT) return;
+  hitsNowT = t;
+  el.querySelectorAll('.hitg.now').forEach((d) => d.classList.remove('now'));
+  if (cur) cur.classList.add('now');
+  if ($('#hitsFollow').checked && performance.now() > hitsUserScrollUntil) {
+    const target = cur || items[0];
+    const top = target.offsetTop - el.clientHeight * 0.35;
+    el.scrollTop = Math.max(0, top);
+  }
 }
 
 function renderIssues() {
@@ -1243,15 +1355,19 @@ function renderRecap() {
   const el = $('#recap');
   const p = state.pulls[state.sel];
   const d = state.selDeath;
-  if (!d) { el.innerHTML = '<h2>死亡レポート</h2><div class="note">タイムラインや一覧の死亡をクリック</div>'; return; }
+  if (!d) { el.innerHTML = '<div class="note">タイムラインや一覧の死亡をクリック</div>'; return; }
   const pct = (v) => (d.mhp ? (v / d.mhp * 100).toFixed(0) + '%' : '-');
   const rows = d.recent.map((e) => `<tr><td>${fmt(e.t)}</td><td>${esc(e.name)}</td>
       <td class="num">${e.dmg ? e.dmg.toLocaleString() : 'KB'}</td><td class="num">${e.hp !== null ? pct(e.hp) : '-'}</td></tr>
       <tr><td></td><td colspan="3">${mitTags(p, e.boss || [], e.mit || [])}</td></tr>`).join('');
-  el.innerHTML = `<h2>死亡レポート</h2>
-    <div><b>${esc(displayName(p, d.id))}</b> (${esc(d.job || '')}) — ${fmt(d.t)}
+  el.innerHTML = `
+    <div>${whoChips(p, [d.id])} <span class="note">${fmt(d.t)} 戦闘不能</span>
       <span class="chip ${CAT_CLASS[d.cls]}">${esc({ gimmick: 'ギミック', heal: 'ヒール不足', mit: '軽減不足', enrage: '時間切れ', unknown: '不明' }[d.cls])}</span></div>
-    <div style="margin:4px 0">${esc(anonText(p, d.reason))}</div>
+    <div class="vcard" style="margin:6px 0">
+      <div class="k">原因</div><div class="v cause">${esc(d.cause || d.reason)}</div>
+      ${d.ability ? `<div class="k">技</div><div class="v"><span class="abil">${esc(d.ability)}</span></div>` : ''}
+      ${d.facts && d.facts.length ? `<div class="k">詳細</div><div class="v"><ul>${d.facts.map((f) => `<li>${esc(f)}</li>`).join('')}</ul></div>` : ''}
+    </div>
     <div class="kv">
       <span>ギミック</span><span>${esc(d.mech || '-')}</span>
       <span>被弾前HP</span><span>${d.hpBefore !== null ? d.hpBefore.toLocaleString() + ' / ' + (d.mhp || 0).toLocaleString() + '（' + pct(d.hpBefore) + '）' : '-'}</span>
