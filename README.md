@@ -1,5 +1,9 @@
 # WipeScope — ワイプ原因リプレイ
 
+**▶ WipeScope を開く: https://ushi-osushi.github.io/WipeScope/**
+
+（PC の Chrome / Edge 推奨。スマホでも閲覧できます。インストール不要）
+
 FF14 の ACT（Advanced Combat Tracker）のログから、ワイプ（全滅）の原因を自動で判定し、
 全員の立ち位置・被弾・範囲攻撃を上から見たアニメーションで再生するツールです。
 固定メンバーと **共有用URL** でリプレイを共有しながら攻略できます。
@@ -85,7 +89,7 @@ npm run deploy                          # https://wipescope-api.<あなたのサ
 2. `python3 tools/build.py` で `docs/index.html` を作り直す
 3. GitHub の Settings → Pages → Branch: `main` / フォルダ: `/docs` を選んで保存
 
-`https://<ユーザー名>.github.io/WipeScope/` で公開されます。
+https://ushi-osushi.github.io/WipeScope/ で公開されます。
 
 ## 開発
 
