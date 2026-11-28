@@ -204,6 +204,53 @@ button.on, #shareBtn.on { background: linear-gradient(180deg, #46608a, #263752);
 #sharePanel input[type=text] { background: rgba(0, 0, 0, .45); border-color: #4a4434; border-radius: 2px; }
 ::-webkit-scrollbar { width: 9px; } ::-webkit-scrollbar-track { background: #0c0d11; }
 ::-webkit-scrollbar-thumb { background: linear-gradient(90deg, #5a4a2a, #8c7444); border-radius: 4px; }
+
+[hidden] { display: none !important; }
+.mtabs, #optBtn { display: none; }
+.opts { display: contents; }
+.logwrap { display: inline-flex; gap: 6px; align-items: center; }
+#logSel { max-width: 300px; }
+#tl { touch-action: none; }
+/* ===== smartphone / narrow screens ===== */
+@media (max-width: 820px) {
+  html, body { height: auto; }
+  .app { display: flex; flex-direction: column; height: auto; min-height: 100vh; }
+  header { flex-wrap: wrap; height: auto; padding: 6px 10px; gap: 6px 8px; }
+  header h1 { font-size: 17px; }
+  header h1 small { display: none; }
+  header .sp { display: none; }
+  #optBtn { display: inline-block; }
+  .opts { display: none; flex-basis: 100%; gap: 14px; }
+  body.opts-open .opts { display: flex; }
+  #live { font-size: 11px; }
+  #existingWrap { order: 9; }
+  #status { order: 10; flex-basis: 100%; font-size: 11px; }
+  #logSel { max-width: 100%; }
+  .logwrap { flex-basis: 100%; flex-wrap: wrap; }
+  label.ck { font-size: 11px; }
+  main { order: 1; flex: none; min-height: auto; }
+  .stage { flex: none; height: min(100vw, 64vh); }
+  .hud { left: 8px; top: 6px; max-width: 60%; }
+  .hud .mech { font-size: 15px; }
+  .casts { width: 40%; right: 6px; top: 6px; }
+  .cast { font-size: 10px; margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cast:nth-child(n+3) { display: none; }
+  .controls { flex-wrap: wrap; gap: 6px; padding: 6px 8px; }
+  #tl { flex-basis: 100%; order: 10; height: 40px; }
+  #time { min-width: 0; }
+  .mtabs { order: 2; display: flex; position: sticky; top: 0; z-index: 5; border-bottom: 1px solid var(--gold2);
+    background: linear-gradient(180deg, rgba(30, 34, 45, .98), rgba(13, 15, 21, .98)); }
+  .mtabs button { flex: 1; border-radius: 0; border: 0; border-right: 1px solid #3a3426; padding: 10px; background: transparent; box-shadow: none; }
+  .mtabs button.on { color: var(--gold3); background: rgba(214, 179, 106, .14); box-shadow: inset 0 -2px 0 var(--gold); }
+  aside, .right { order: 3; border: 0; overflow: visible; }
+  body.tab-info aside { display: none; }
+  body.tab-list .right { display: none; }
+  .drop { inset: 8px; font-size: 12px; }
+  #sharePanel { left: 8px; right: 8px; width: auto; top: 8px; }
+  button, select { padding: 7px 12px; }
+  .pm { grid-template-columns: 34px 1fr 64px; }
+  .issue { padding: 7px 4px; }
+}
 </style>
 </head>
 <body>
@@ -214,13 +261,20 @@ button.on, #shareBtn.on { background: linear-gradient(180deg, #46608a, #263752);
     <input id="file" type="file" accept=".log,.txt" hidden>
     <button id="watchBtn" hidden title="ACT のログフォルダを指定すると、書き込まれるログを監視してワイプごとに積み上げます">フォルダを監視</button>
     <button id="resumeBtn" hidden></button>
-    <label class="ck" id="existingWrap" hidden><input type="checkbox" id="loadExisting" checked> 今日のログも読み込む</label>
+    <label class="ck" id="existingWrap" hidden title="オフにすると、監視を始めた後のワイプだけを表示します"><input type="checkbox" id="loadExisting"> 既存のトライも表示</label>
+    <span id="logWrap" class="logwrap" hidden>
+      <select id="logSel" title="読み込むログファイル"></select>
+      <label class="ck" title="ACT が新しいログファイルを作ったら自動で切り替えます"><input type="checkbox" id="autoNewest" checked> 最新に自動切替</label>
+    </span>
     <span id="status">ACTの Network_*.log を開いてください</span>
     <span class="sp"></span>
     <label class="ck" id="followWrap" hidden><input type="checkbox" id="follow" checked> ホストの画面に合わせる</label>
     <button id="shareBtn">共有</button>
-    <label class="ck"><input type="checkbox" id="anon"> 名前を伏せる</label>
-    <label class="ck"><input type="checkbox" id="autoplay" checked> ワイプ時に自動再生</label>
+    <button id="optBtn" title="表示の設定">設定</button>
+    <span class="opts">
+      <label class="ck"><input type="checkbox" id="anon"> 名前を伏せる</label>
+      <label class="ck"><input type="checkbox" id="autoplay" checked> ワイプ時に自動再生</label>
+    </span>
     <span id="live">ライブ未接続</span>
   </header>
   <aside><div class="roombar" id="roombar"></div><div id="pulls"></div></aside>
@@ -247,6 +301,7 @@ button.on, #shareBtn.on { background: linear-gradient(180deg, #46608a, #263752);
       <canvas id="tl"></canvas>
     </div>
   </main>
+  <nav class="mtabs" id="mtabs"><button data-tab="info" class="on">判定・詳細</button><button data-tab="list">トライ一覧</button></nav>
   <div class="right" id="right">
     <section class="verdict" id="verdict"><h2>判定</h2><div class="note">ログを開くとトライごとの判定が表示されます。</div></section>
     <section><h2>パーティ</h2><div class="party" id="party"></div></section>
@@ -1048,7 +1103,7 @@ function toast(msg) {
 }
 
 // ---------- folder watching (File System Access API) ----------
-const W = { dir: null, fh: null, name: '', offset: 0, dec: null, buf: '', parser: null, timer: null, bulk: false, ticks: 0, busy: false };
+const W = { lock: Promise.resolve(), dir: null, fh: null, name: '', offset: 0, dec: null, buf: '', parser: null, timer: null, bulk: false, ticks: 0, busy: false };
 const idb = (() => {
   const open = () => new Promise((res, rej) => { const r = indexedDB.open('wipescope', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
   return {
@@ -1057,6 +1112,7 @@ const idb = (() => {
   };
 })();
 function onWatchedPull(p) {
+  if (W.silent) return;            // catching up on the part of the file we were told to skip
   state.pulls.push(p);
   if (W.bulk) return;
   analyzeAll();
@@ -1070,14 +1126,13 @@ function flashTitle() {
   let n = 0; clearInterval(titleTimer);
   titleTimer = setInterval(() => { document.title = (n++ % 2 ? '' : '⚠ ワイプ ') + base; if (n > 10) { clearInterval(titleTimer); document.title = base; } }, 700);
 }
-async function newestLog(dir) {
-  let best = null;
+async function listLogs(dir) {
+  const out = [];
   for await (const [name, h] of dir.entries()) {
     if (h.kind !== 'file' || !/^Network_.*\.log$/i.test(name)) continue;
-    const f = await h.getFile();
-    if (!best || f.lastModified > best.f.lastModified) best = { name, h, f };
+    try { out.push({ name, h, f: await h.getFile() }); } catch (e) { /* being written: skip this round */ }
   }
-  return best;
+  return out.sort((x, y) => y.f.lastModified - x.f.lastModified);
 }
 function feedText(text) {
   W.buf += text;
@@ -1101,54 +1156,92 @@ async function readNew(file, showProgress) {
     if (showProgress) { $('#progress').style.width = (W.offset / size * 100).toFixed(1) + '%'; await new Promise((r) => setTimeout(r, 0)); }
   }
 }
-async function openLog(n, fromStart) {
-  W.fh = n.h; W.name = n.name; W.dec = new TextDecoder('utf-8'); W.buf = '';
-  W.offset = fromStart ? 0 : n.f.size;
-  if (fromStart && n.f.size) {
-    W.bulk = true;
-    $('#status').textContent = `${n.name} を読み込み中…`;
-    await readNew(n.f, true);
-    $('#progress').style.width = '0';
-    W.bulk = false;
-    analyzeAll();
-    if (state.pulls.length) selectPull(state.pulls.length - 1, false);
-  }
+// mode: 'all' = show every pull in the file, 'tail' = only pulls that end from now on.
+// 'tail' still reads the file once (silently) so the parser knows the zone, party and jobs,
+// and a pull that is already in progress is still caught when it ends.
+async function openLog(n, mode) {
+  W.fh = n.h; W.name = n.name; W.dec = new TextDecoder('utf-8'); W.buf = ''; W.offset = 0;
+  try { n = Object.assign({}, n, { f: await n.h.getFile() }); } catch (e) { /* use the listed snapshot */ }
+  const size = n.f.size;
+  if (!size) { renderLogSelect(); return; }
+  W.bulk = mode === 'all'; W.silent = mode === 'tail';
+  $('#status').textContent = mode === 'all' ? `${n.name} を読み込み中…` : `${n.name} の続きから監視する準備中…`;
+  await readNew(n.f, true);
+  $('#progress').style.width = '0';
+  W.bulk = false; W.silent = false;
+  if (mode === 'all') { analyzeAll(); if (state.pulls.length) selectPull(state.pulls.length - 1, false); }
+  else { analyzeAll(); renderPullList(); }
+  renderLogSelect();
 }
 function stopWatch() { clearInterval(W.timer); W.timer = null; }
+function fmtFile(x) {
+  const d = new Date(x.f.lastModified);
+  const hm = d.toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return `${x.name.replace(/^Network_|\.log$/gi, '')}（${hm} 更新・${(x.f.size / 1048576).toFixed(0)}MB）`;
+}
+function renderLogSelect() {
+  const sel = $('#logSel');
+  if (!W.dir) { $('#logWrap').hidden = true; return; }
+  $('#logWrap').hidden = false;
+  sel.innerHTML = (W.files || []).map((x, i) => `<option value="${esc(x.name)}"${x.name === W.name ? ' selected' : ''}>${i === 0 ? '最新: ' : ''}${esc(fmtFile(x))}</option>`).join('');
+}
+// user picked a different file: start over with that file
+// file reads must not overlap (a switch during a poll would mix two files into one parser)
+function withLock(fn) { const run = W.lock.then(fn, fn); W.lock = run.catch(() => {}); return run; }
+function switchLog(name) {
+  return withLock(async () => {
+    const x = (W.files || []).find((f) => f.name === name);
+    if (!x) return;
+    const isNewest = W.files[0] && W.files[0].name === name;
+    if (!isNewest) { $('#autoNewest').checked = false; W.autoNewest = false; }
+    resetAll(); renderPullList();
+    W.parser = makeParser(onWatchedPull);
+    // an older file is not being written any more, so show all of it
+    await openLog(x, !isNewest || $('#loadExisting').checked ? 'all' : 'tail');
+  });
+}
 async function startWatch(dir) {
   stopWatch();
   resetAll(); renderPullList();
-  W.dir = dir; W.parser = makeParser(onWatchedPull); W.ticks = 0; W.fh = null;
+  W.dir = dir; W.parser = makeParser(onWatchedPull); W.ticks = 0; W.fh = null; W.name = '';
+  W.autoNewest = $('#autoNewest').checked;
   $('#drop').classList.add('hide');
   const live = $('#live'); live.textContent = `監視中: ${dir.name}`; live.classList.add('on');
-  const n = await newestLog(dir);
-  if (n) await openLog(n, $('#loadExisting').checked);
+  W.files = await listLogs(dir);
+  renderLogSelect();
+  if (W.files[0]) await openLog(W.files[0], $('#loadExisting').checked ? 'all' : 'tail');
   W.timer = setInterval(poll, 1000);
   poll();
 }
-async function poll() {
+function poll() {
   if (W.busy || !W.dir) return;
   W.busy = true;
+  return withLock(pollOnce).finally(() => { W.busy = false; });
+}
+async function pollOnce() {
   try {
     W.ticks++;
     if (!W.fh || W.ticks % 10 === 0) {
-      const n = await newestLog(W.dir);
-      if (n && n.name !== W.name) {
-        // ACT started a new log file (restart / date change): follow it from the beginning
-        W.parser = W.parser || makeParser(onWatchedPull);
-        await openLog(n, !!W.fh);
+      W.files = await listLogs(W.dir);
+      const n = W.files[0];
+      if (n && n.name !== W.name && (W.autoNewest || !W.fh)) {
+        // ACT started a new log file (restart / date change): follow it from its beginning,
+        // keeping the pulls collected so far
+        W.parser = makeParser(onWatchedPull);
+        await openLog(n, W.fh ? 'all' : ($('#loadExisting').checked ? 'all' : 'tail'));
       }
+      renderLogSelect();
     }
     if (W.fh) await readNew(await W.fh.getFile(), false);
     const cur = W.parser && W.parser.cur;
     const last = cur && cur.events.length ? cur.events[cur.events.length - 1].t : 0;
     $('#status').textContent = W.fh
-      ? `${W.name} を監視中 · ${state.pulls.length} トライ` + (cur ? ` · 戦闘中 ${fmt(last)}` : ' · 待機中')
+      ? `監視中 · ${state.pulls.length} トライ` + (cur ? ` · 戦闘中 ${fmt(last)}` : ' · 待機中（次のワイプで自動表示）')
       : 'Network_*.log を待っています（ACT がログを書き始めると自動で読み込みます）';
   } catch (e) {
     // ACT may be writing at the same moment: just retry on the next tick
     if (e.name !== 'NotReadableError') $('#status').textContent = `ログの読み込みに失敗: ${e.message}`;
-  } finally { W.busy = false; }
+  }
 }
 async function pickFolder() {
   try {
@@ -1161,6 +1254,14 @@ async function pickFolder() {
   if (!('showDirectoryPicker' in window)) return;
   $('#watchBtn').hidden = false; $('#existingWrap').hidden = false; $('#watchHint').hidden = false;
   $('#watchBtn').onclick = pickFolder;
+  let pref = {};
+  try { pref = JSON.parse(localStorage.getItem('wipescope.watchPrefs') || '{}') || {}; } catch (e) { pref = {}; }
+  if (pref.loadExisting !== undefined) $('#loadExisting').checked = !!pref.loadExisting;
+  if (pref.autoNewest !== undefined) $('#autoNewest').checked = !!pref.autoNewest;
+  const savePref = () => { try { localStorage.setItem('wipescope.watchPrefs', JSON.stringify({ loadExisting: $('#loadExisting').checked, autoNewest: $('#autoNewest').checked })); } catch (e) { /* ignore */ } };
+  $('#loadExisting').onchange = savePref;
+  $('#autoNewest').onchange = (e) => { W.autoNewest = e.target.checked; savePref(); if (W.autoNewest && W.files && W.files[0] && W.files[0].name !== W.name) switchLog(W.files[0].name); };
+  $('#logSel').onchange = (e) => switchLog(e.target.value);
   const saved = await idb.get('dir');
   if (saved) {
     const b = $('#resumeBtn');
@@ -1537,7 +1638,7 @@ function renderPullList() {
       <span class="chip ${CAT_CLASS[a.category] || 'c-unknown'}">${esc(a.categoryLabel)}</span></div>
       <div class="hl">${esc(anonText(p, a.headline))}</div>
       <div class="note">${esc(a.lastBoss)}${a.lastMech ? ' / ' + esc(a.lastMech) : ''}</div>`;
-    d.onclick = () => { unfollow(); selectPull(i, false); };
+    d.onclick = () => { unfollow(); selectPull(i, false); if (isNarrow()) { setTab('info'); window.scrollTo({ top: 0, behavior: 'smooth' }); } };
     el.appendChild(d);
   });
 }
@@ -1681,6 +1782,7 @@ function resize() {
   draw(); drawTimeline();
 }
 window.addEventListener('resize', resize);
+if (window.ResizeObserver) { const stageRO = new ResizeObserver(() => resize()); stageRO.observe(document.querySelector('#stage')); }
 const X = (x) => view.ox + x * view.s, Y = (y) => view.oy + y * view.s, L = (d) => d * view.s;
 
 function posAt(arr, t) {
@@ -1995,7 +2097,7 @@ function drawTimeline() {
   const px = xs(state.t);
   tctx.fillStyle = '#f3dfaa'; tctx.shadowColor = '#d6b36a'; tctx.shadowBlur = 6; tctx.fillRect(px - 1, 0, 2, H); tctx.shadowBlur = 0;
 }
-tl.addEventListener('mousedown', (e) => {
+tl.addEventListener('pointerdown', (e) => {
   const p = state.pulls[state.sel]; if (!p) return;
   unfollow();
   const move = (ev) => {
@@ -2005,12 +2107,23 @@ tl.addEventListener('mousedown', (e) => {
     // pick nearest death for recap
     const a = state.analyses[state.sel];
     const near = a.deaths.find((d) => Math.abs(d.t - t) < p.end * 0.006);
-    if (near && ev.type === 'mousedown') { state.selDeath = near; state.selPlayer = near.id; renderRecap(); }
+    if (near && ev.type === 'pointerdown') { state.selDeath = near; state.selPlayer = near.id; renderRecap(); }
   };
   move(e);
-  const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
-  window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+  const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); };
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
 });
+
+// ---------- mobile tabs ----------
+$('#optBtn').onclick = () => document.body.classList.toggle('opts-open');
+const isNarrow = () => window.matchMedia('(max-width: 820px)').matches;
+function setTab(tab) {
+  document.body.classList.toggle('tab-info', tab === 'info');
+  document.body.classList.toggle('tab-list', tab === 'list');
+  document.querySelectorAll('#mtabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+}
+document.querySelectorAll('#mtabs button').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+setTab('info');
 
 // ---------- file input ----------
 $('#openBtn').onclick = () => $('#file').click();
