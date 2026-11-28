@@ -98,11 +98,19 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .toast { position: fixed; left: 50%; top: 60px; transform: translateX(-50%); background: #3b1a20; border: 1px solid var(--fail);
   padding: 8px 16px; border-radius: 8px; font-weight: 700; display: none; z-index: 10; }
 select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 3px; }
-#sharePanel { position: fixed; right: 14px; top: 52px; width: 380px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+.pop, #sharePanel { position: fixed; right: 14px; top: 52px; width: 380px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
   padding: 14px; z-index: 20; box-shadow: 0 10px 30px #000a; display: none; }
-#sharePanel.open { display: block; }
-#sharePanel h3 { margin: 0 0 8px; font-size: 14px; }
-#sharePanel .row { display: flex; gap: 6px; align-items: center; margin: 8px 0; }
+.pop.open { display: block; }
+.pop h3 { margin: 0 0 8px; font-size: 14px; }
+.pop .row { display: flex; gap: 6px; align-items: center; margin: 8px 0; }
+.pop .grp { padding: 4px 0 10px; border-bottom: 1px solid rgba(140, 116, 68, .35); margin-bottom: 8px; }
+.pop .grp:last-child { border-bottom: 0; margin-bottom: 0; }
+.pop .lbl { font-weight: 700; color: var(--gold3); font-size: 12px; margin-bottom: 2px; }
+.pop label.ck { margin: 6px 0; color: var(--text); }
+.pop select { width: 100%; }
+header .menu i { font-style: normal; font-size: 10px; color: var(--gold); margin-left: 2px; }
+.statusbox { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; }
+.statusbox #status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #sharePanel input[type=text] { flex: 1; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }
 #shareBtn.on { background: #133a28; border-color: var(--ok); }
 .roombar { display: none; padding: 6px 12px; background: #13283a; border-bottom: 1px solid var(--line); font-size: 12px; }
@@ -122,7 +130,7 @@ html, body { font-family: "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", Meiry
   background: radial-gradient(ellipse at 50% 30%, #1a1f2c 0%, #0b0d13 55%, #050608 100%); }
 .app { gap: 0; }
 /* window frames */
-aside, .right, header, .controls, #sharePanel, .toast {
+aside, .right, header, .controls, .pop, .toast {
   background: linear-gradient(180deg, rgba(30, 34, 45, .95), rgba(13, 15, 21, .95));
   border-color: var(--gold2);
   box-shadow: inset 0 0 0 1px rgba(243, 223, 170, .06), inset 0 1px 0 rgba(255, 255, 255, .06);
@@ -147,13 +155,13 @@ button.on, #shareBtn.on { background: linear-gradient(180deg, #46608a, #263752);
 #live { border: 1px solid #4a4434; background: rgba(0, 0, 0, .35); border-radius: 3px; }
 #live.on { color: #b9f5a8; border-color: #5c8a4a; background: rgba(40, 80, 30, .35); }
 /* engraved section headings */
-.right h2, #sharePanel h3 {
+.right h2, .pop h3 {
   font-family: "Noto Serif JP", serif; font-weight: 700; color: var(--gold3); font-size: 13px; letter-spacing: .12em;
   margin: -12px -14px 10px; padding: 7px 14px 6px; border-bottom: 1px solid var(--gold2);
   background: linear-gradient(90deg, rgba(214, 179, 106, .18), rgba(214, 179, 106, .04) 70%, transparent);
   text-shadow: 0 1px 0 #000;
 }
-.right h2::before, #sharePanel h3::before { content: "◆"; color: var(--gold); font-size: 9px; margin-right: 8px; vertical-align: 2px; }
+.right h2::before, .pop h3::before { content: "◆"; color: var(--gold); font-size: 9px; margin-right: 8px; vertical-align: 2px; }
 .verdict h2[style] { margin: 12px -14px 8px !important; }
 .right section { border-bottom: 1px solid rgba(140, 116, 68, .45); }
 /* duty list */
@@ -200,16 +208,13 @@ button.on, #shareBtn.on { background: linear-gradient(180deg, #46608a, #263752);
 .recap td, .recap th { border-bottom-color: rgba(140, 116, 68, .3); }
 .toast { color: #ffe1d8; border: 1px solid #c8463e; border-radius: 3px; font-family: "Noto Serif JP", serif; letter-spacing: .1em;
   background: linear-gradient(180deg, rgba(90, 20, 20, .95), rgba(40, 8, 8, .95)); box-shadow: 0 0 20px rgba(200, 60, 50, .5); }
-#sharePanel { border-radius: 4px; border: 1px solid var(--gold2); }
-#sharePanel input[type=text] { background: rgba(0, 0, 0, .45); border-color: #4a4434; border-radius: 2px; }
+.pop { border-radius: 4px; border: 1px solid var(--gold2); }
+.pop input[type=text] { background: rgba(0, 0, 0, .45); border-color: #4a4434; border-radius: 2px; }
 ::-webkit-scrollbar { width: 9px; } ::-webkit-scrollbar-track { background: #0c0d11; }
 ::-webkit-scrollbar-thumb { background: linear-gradient(90deg, #5a4a2a, #8c7444); border-radius: 4px; }
 
 [hidden] { display: none !important; }
-.mtabs, #optBtn { display: none; }
-.opts { display: contents; }
-.logwrap { display: inline-flex; gap: 6px; align-items: center; }
-#logSel { max-width: 300px; }
+.mtabs { display: none; }
 #tl { touch-action: none; }
 /* ===== smartphone / narrow screens ===== */
 @media (max-width: 820px) {
@@ -219,14 +224,9 @@ button.on, #shareBtn.on { background: linear-gradient(180deg, #46608a, #263752);
   header h1 { font-size: 17px; }
   header h1 small { display: none; }
   header .sp { display: none; }
-  #optBtn { display: inline-block; }
-  .opts { display: none; flex-basis: 100%; gap: 14px; }
-  body.opts-open .opts { display: flex; }
+  .statusbox { order: 10; flex-basis: 100%; }
   #live { font-size: 11px; }
-  #existingWrap { order: 9; }
-  #status { order: 10; flex-basis: 100%; font-size: 11px; }
-  #logSel { max-width: 100%; }
-  .logwrap { flex-basis: 100%; flex-wrap: wrap; }
+  #status { font-size: 11px; }
   label.ck { font-size: 11px; }
   main { order: 1; flex: none; min-height: auto; }
   .stage { flex: none; height: min(100vw, 64vh); }
@@ -246,7 +246,7 @@ button.on, #shareBtn.on { background: linear-gradient(180deg, #46608a, #263752);
   body.tab-info aside { display: none; }
   body.tab-list .right { display: none; }
   .drop { inset: 8px; font-size: 12px; }
-  #sharePanel { left: 8px; right: 8px; width: auto; top: 8px; }
+  .pop { left: 8px; right: 8px; width: auto; top: 58px; max-height: 80vh; overflow: auto; }
   button, select { padding: 7px 12px; }
   .pm { grid-template-columns: 34px 1fr 64px; }
   .issue { padding: 7px 4px; }
@@ -256,26 +256,12 @@ button.on, #shareBtn.on { background: linear-gradient(180deg, #46608a, #263752);
 <body>
 <div class="app">
   <header>
-    <h1>Wipe<span>Scope</span> <small style="color:var(--dim);font-weight:400">ワイプ原因リプレイ（試作）</small></h1>
-    <button id="openBtn">ログを開く</button>
-    <input id="file" type="file" accept=".log,.txt" hidden>
-    <button id="watchBtn" hidden title="ACT のログフォルダを指定すると、書き込まれるログを監視してワイプごとに積み上げます">フォルダを監視</button>
-    <button id="resumeBtn" hidden></button>
-    <label class="ck" id="existingWrap" hidden title="オフにすると、監視を始めた後のワイプだけを表示します"><input type="checkbox" id="loadExisting"> 既存のトライも表示</label>
-    <span id="logWrap" class="logwrap" hidden>
-      <select id="logSel" title="読み込むログファイル"></select>
-      <label class="ck" title="ACT が新しいログファイルを作ったら自動で切り替えます"><input type="checkbox" id="autoNewest" checked> 最新に自動切替</label>
-    </span>
-    <span id="status">ACTの Network_*.log を開いてください</span>
+    <h1>Wipe<span>Scope</span></h1>
+    <button id="srcBtn" class="menu" aria-haspopup="true">ログ <i>▾</i></button>
+    <div class="statusbox"><span id="live">オフライン</span><span id="status">ログを読み込んでください</span></div>
     <span class="sp"></span>
-    <label class="ck" id="followWrap" hidden><input type="checkbox" id="follow" checked> ホストの画面に合わせる</label>
-    <button id="shareBtn">共有</button>
-    <button id="optBtn" title="表示の設定">設定</button>
-    <span class="opts">
-      <label class="ck"><input type="checkbox" id="anon"> 名前を伏せる</label>
-      <label class="ck"><input type="checkbox" id="autoplay" checked> ワイプ時に自動再生</label>
-    </span>
-    <span id="live">ライブ未接続</span>
+    <button id="shareBtn" class="menu">共有 <i>▾</i></button>
+    <button id="optBtn" class="menu" title="表示の設定">設定 <i>▾</i></button>
   </header>
   <aside><div class="roombar" id="roombar"></div><div id="pulls"></div></aside>
   <main>
@@ -286,7 +272,7 @@ button.on, #shareBtn.on { background: linear-gradient(180deg, #46608a, #263752);
       <div class="drop" id="drop">
         <strong>ACT のログファイルをここにドロップ</strong>
         <div><code>%APPDATA%\Advanced Combat Tracker\FFXIVLogs\Network_*.log</code></div>
-        <div id="watchHint" class="note" hidden>または上の「フォルダを監視」で <b>FFXIVLogs フォルダ</b>を指定すると、<br>プレイ中のログを監視して、ワイプのたびに自動で積み上げ・表示します（Chrome / Edge）。</div>
+        <div id="watchHint" class="note" hidden>左上の「ログ」→「フォルダを選んで監視」で <b>FFXIVLogs フォルダ</b>を指定すると、<br>プレイ中のログを監視して、ワイプのたびに自動で表示します（PC の Chrome / Edge）。</div>
         <div class="note">ファイルはブラウザの中だけで解析され、どこにも送信されません。<br>
           OverlayPlugin のオーバーレイとして読み込むと、ワイプのたびに自動で解析・再生します。</div>
       </div>
@@ -298,6 +284,7 @@ button.on, #shareBtn.on { background: linear-gradient(180deg, #46608a, #263752);
       <button id="back10" title="10秒戻る">−10s</button>
       <button id="toRoot" title="原因の10秒前へ">原因へ</button>
       <span id="time">0:00.0</span>
+      <label class="ck" id="followWrap" hidden><input type="checkbox" id="follow" checked> ホストに合わせる</label>
       <canvas id="tl"></canvas>
     </div>
   </main>
@@ -317,7 +304,32 @@ button.on, #shareBtn.on { background: linear-gradient(180deg, #46608a, #263752);
   </div>
 </div>
 <div class="toast" id="toast"></div>
-<div id="sharePanel">
+<div id="srcPanel" class="pop">
+  <h3>ログの読み込み</h3>
+  <div class="grp">
+    <div class="lbl">リアルタイムで見る（ACT のログフォルダを監視）</div>
+    <div class="row"><button id="watchBtn" hidden>フォルダを選んで監視</button><button id="resumeBtn" hidden></button></div>
+    <div id="noWatch" class="note" hidden>フォルダの監視は PC の Chrome / Edge で使えます。</div>
+    <div id="logWrap" hidden>
+      <div class="row"><select id="logSel" title="監視するログファイル"></select></div>
+      <label class="ck"><input type="checkbox" id="autoNewest" checked> ACT が新しいログを作ったら自動で切り替える</label>
+    </div>
+    <label class="ck" id="existingWrap" hidden><input type="checkbox" id="loadExisting"> 監視を始める前のトライも表示する</label>
+    <div class="note">%APPDATA%\Advanced Combat Tracker\FFXIVLogs を選んでください</div>
+  </div>
+  <div class="grp">
+    <div class="lbl">ファイルを開いて振り返る</div>
+    <div class="row"><button id="openBtn">ログファイルを開く</button></div>
+    <input id="file" type="file" accept=".log,.txt" hidden>
+    <div class="note">Network_*.log をこの画面にドラッグ＆ドロップしても開けます</div>
+  </div>
+</div>
+<div id="optPanel" class="pop">
+  <h3>表示の設定</h3>
+  <label class="ck"><input type="checkbox" id="autoplay" checked> ワイプしたら自動で再生する</label>
+  <label class="ck"><input type="checkbox" id="anon"> 名前を伏せる（ジョブ＋番号で表示）</label>
+</div>
+<div id="sharePanel" class="pop">
   <h3>固定メンバーと共有</h3>
   <div id="shareBody"></div>
 </div>
@@ -547,7 +559,7 @@ async function startWatch(dir) {
   W.dir = dir; W.parser = makeParser(onWatchedPull); W.ticks = 0; W.fh = null; W.name = '';
   W.autoNewest = $('#autoNewest').checked;
   $('#drop').classList.add('hide');
-  const live = $('#live'); live.textContent = `監視中: ${dir.name}`; live.classList.add('on');
+  const live = $('#live'); live.textContent = 'リアルタイム監視中'; live.title = dir.name; live.classList.add('on');
   W.files = await listLogs(dir);
   renderLogSelect();
   if (W.files[0]) await openLog(W.files[0], $('#loadExisting').checked ? 'all' : 'tail');
@@ -577,7 +589,7 @@ async function pollOnce() {
     const cur = W.parser && W.parser.cur;
     const last = cur && cur.events.length ? cur.events[cur.events.length - 1].t : 0;
     $('#status').textContent = W.fh
-      ? `監視中 · ${state.pulls.length} トライ` + (cur ? ` · 戦闘中 ${fmt(last)}` : ' · 待機中（次のワイプで自動表示）')
+      ? `${state.pulls.length} トライ` + (cur ? ` · 戦闘中 ${fmt(last)}` : ' · 次のワイプを待機中')
       : 'Network_*.log を待っています（ACT がログを書き始めると自動で読み込みます）';
   } catch (e) {
     // ACT may be writing at the same moment: just retry on the next tick
@@ -587,12 +599,13 @@ async function pollOnce() {
 async function pickFolder() {
   try {
     const dir = await window.showDirectoryPicker({ id: 'act-ffxivlogs', mode: 'read' });
+    closePops();
     await idb.set('dir', dir);
     await startWatch(dir);
   } catch (e) { if (e.name !== 'AbortError') $('#status').textContent = `フォルダを開けませんでした: ${e.message}`; }
 }
 (async () => {
-  if (!('showDirectoryPicker' in window)) return;
+  if (!('showDirectoryPicker' in window)) { $('#noWatch').hidden = false; return; }
   $('#watchBtn').hidden = false; $('#existingWrap').hidden = false; $('#watchHint').hidden = false;
   $('#watchBtn').onclick = pickFolder;
   let pref = {};
@@ -610,7 +623,7 @@ async function pickFolder() {
     b.onclick = async () => {
       try {
         const perm = await saved.requestPermission({ mode: 'read' });
-        if (perm === 'granted') { b.hidden = true; await startWatch(saved); }
+        if (perm === 'granted') { b.hidden = true; closePops(); await startWatch(saved); }
       } catch (e) { $('#status').textContent = `再開できませんでした: ${e.message}`; }
     };
   }
@@ -740,8 +753,24 @@ function renderRoomShare(el) {
 async function copyText(s) {
   try { await navigator.clipboard.writeText(s); toast('URLをコピーしました'); } catch (e) { prompt('このURLをコピーしてください', s); }
 }
-$('#shareBtn').onclick = () => { $('#sharePanel').classList.toggle('open'); renderShare(); };
-document.addEventListener('mousedown', (e) => { const sp = $('#sharePanel'); if (sp.classList.contains('open') && !sp.contains(e.target) && e.target.id !== 'shareBtn') sp.classList.remove('open'); });
+function togglePop(id, btn) {
+  const el = $('#' + id);
+  const open = !el.classList.contains('open');
+  document.querySelectorAll('.pop.open').forEach((x) => x.classList.remove('open'));
+  if (!open) return;
+  const r = btn.getBoundingClientRect();
+  if (id === 'srcPanel' && !window.matchMedia('(max-width: 820px)').matches) { el.style.left = Math.max(8, r.left) + 'px'; el.style.right = 'auto'; }
+  else { el.style.left = ''; el.style.right = ''; }
+  el.classList.add('open');
+}
+const closePops = () => document.querySelectorAll('.pop.open').forEach((x) => x.classList.remove('open'));
+$('#shareBtn').onclick = (e) => { togglePop('sharePanel', e.currentTarget); renderShare(); };
+$('#srcBtn').onclick = (e) => togglePop('srcPanel', e.currentTarget);
+$('#optBtn').onclick = (e) => togglePop('optPanel', e.currentTarget);
+document.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('.pop') || e.target.closest('header .menu')) return;
+  closePops();
+});
 
 
 // viewer: open a room from the URL (#r=ROOM&p=START&t=SECONDS)
@@ -1456,7 +1485,6 @@ tl.addEventListener('pointerdown', (e) => {
 });
 
 // ---------- mobile tabs ----------
-$('#optBtn').onclick = () => document.body.classList.toggle('opts-open');
 const isNarrow = () => window.matchMedia('(max-width: 820px)').matches;
 function setTab(tab) {
   document.body.classList.toggle('tab-info', tab === 'info');
@@ -1467,7 +1495,7 @@ document.querySelectorAll('#mtabs button').forEach((b) => (b.onclick = () => set
 setTab('info');
 
 // ---------- file input ----------
-$('#openBtn').onclick = () => $('#file').click();
+$('#openBtn').onclick = () => { closePops(); $('#file').click(); };
 $('#file').onchange = (e) => { if (e.target.files[0]) loadFile(e.target.files[0]); };
 const stage = $('#stage');
 ['dragover', 'dragenter'].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); }));
