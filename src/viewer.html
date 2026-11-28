@@ -38,7 +38,8 @@
     </div>
     <div class="controls">
       <button id="play">▶</button>
-      <select id="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option><option>4</option></select>
+      <div class="speedwrap"><button id="speedBtn" title="再生速度" aria-haspopup="true">×1</button>
+        <div id="speedMenu" class="speedmenu" role="menu"><button data-v="0.25">×0.25</button><button data-v="0.5">×0.5</button><button data-v="1" class="on">×1</button><button data-v="2">×2</button><button data-v="4">×4</button></div></div>
       <button id="back10" title="10秒戻る">−10s</button>
       <button id="toRoot" title="原因の10秒前へ">原因へ</button>
       <span id="time">0:00.0</span>
@@ -852,7 +853,7 @@ function applyView(v) {
   if (i < 0) { pendingView = v; return; }
   if (i !== state.sel) { selectPull(i, false); }
   if (Math.abs(state.t - v.t) > 1200 || !v.playing) seek(v.t);
-  state.speed = v.speed || 1; $('#speed').value = String(state.speed);
+  setSpeed(v.speed || 1);
   if (state.playing !== v.playing) setPlaying(v.playing);
 }
 // a member who takes control locally stops following the host
@@ -1232,7 +1233,15 @@ function setPlaying(on) {
   state.lastFrame = performance.now();
 }
 $('#play').onclick = () => { unfollow(); setPlaying(!state.playing); };
-$('#speed').onchange = (e) => (state.speed = +e.target.value);
+// playback speed: custom menu (native <select> popups ignore the dark theme in some browsers)
+function setSpeed(v) {
+  state.speed = +v;
+  $('#speedBtn').textContent = '×' + state.speed;
+  document.querySelectorAll('#speedMenu button').forEach((b) => b.classList.toggle('on', +b.dataset.v === state.speed));
+}
+$('#speedBtn').onclick = (e) => { e.stopPropagation(); $('#speedMenu').classList.toggle('open'); };
+document.querySelectorAll('#speedMenu button').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); setSpeed(b.dataset.v); $('#speedMenu').classList.remove('open'); }));
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.speedwrap')) $('#speedMenu').classList.remove('open'); });
 $('#back10').onclick = () => { unfollow(); seek(state.t - 10000); };
 $('#toRoot').onclick = () => { unfollow(); const a = state.analyses[state.sel]; if (a && a.root) seek(a.root.t - 10000); };
 $('#anon').onchange = (e) => { state.anon = e.target.checked; if (state.sel >= 0) { renderPullList(); renderVerdict(); renderIssues(); renderRecap(); } };
