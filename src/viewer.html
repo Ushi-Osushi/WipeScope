@@ -128,7 +128,10 @@ const $ = (s) => document.querySelector(s);
 const ROLE = WS.ROLE;
 const COLORS = { tank: '#4a7fe0', healer: '#47a85b', dps: '#c4463f' };
 const CAT_CLASS = { gimmick: 'c-gimmick', heal: 'c-heal', mit: 'c-mit', enrage: 'c-enrage', unknown: 'c-unknown', clear: 'c-clear' };
-const ARENA = DB.arena || { x: 100, y: 100, r: 20 };
+// arena of the selected pull (shape/size come from content data or are inferred from positions)
+let ARENA = { shape: 'circle', x: 100, y: 100, r: 20 };
+const arenaHW = () => (ARENA.shape === 'rect' ? ARENA.hw : ARENA.r);
+const arenaHH = () => (ARENA.shape === 'rect' ? ARENA.hh : ARENA.r);
 
 const state = {
   pulls: [], analyses: [], stats: {}, sel: -1, t: 0, playing: false, speed: 1, lastFrame: 0,
@@ -1011,6 +1014,11 @@ function renderPullList() {
 function selectPull(i, autoplay) {
   state.sel = i; state.selDeath = null;
   const a = state.analyses[i];
+  if (a && a.arena) {
+    const prev = JSON.stringify(ARENA);
+    ARENA = a.arena;
+    if (JSON.stringify(ARENA) !== prev) resize();
+  }
   renderPullList();
   renderVerdict(); renderIssues(); renderRecap(); hitsKey = '';
   const p = state.pulls[i];
@@ -1274,7 +1282,7 @@ function resize() {
   const dpr = window.devicePixelRatio || 1;
   cv.width = size * dpr; cv.height = size * dpr; cv.style.width = size + 'px'; cv.style.height = size + 'px';
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const span = (ARENA.r + 3) * 2;
+  const span = (Math.max(arenaHW(), arenaHH()) + 3) * 2;
   view = { s: size / span, size, ox: size / 2 - ARENA.x * (size / span), oy: size / 2 - ARENA.y * (size / span) };
   const tl = $('#tl');
   tl.width = tl.clientWidth * dpr; tl.height = 34 * dpr;
@@ -1354,7 +1362,15 @@ const jobKana = (job) => JOB_KANA[job] || job;
 const isCircle = (sh) => sh.ct === 2 || sh.ct === 5 || sh.ct === 7;
 function clipArena() {
   ctx.save();
-  ctx.beginPath(); ctx.arc(X(ARENA.x), Y(ARENA.y), L(ARENA.r + 0.3), 0, Math.PI * 2); ctx.clip();
+  arenaPath(0.3); ctx.clip();
+}
+// outline of the arena, grown (or shrunk with a negative value) by `pad` yalms
+function arenaPath(pad) {
+  ctx.beginPath();
+  if (ARENA.shape === 'rect') {
+    const w = ARENA.hw + pad, hh = ARENA.hh + pad;
+    ctx.rect(X(ARENA.x - w), Y(ARENA.y - hh), L(w * 2), L(hh * 2));
+  } else ctx.arc(X(ARENA.x), Y(ARENA.y), Math.max(0, L(ARENA.r + pad)), 0, Math.PI * 2);
 }
 function isDead(p, a, id, t) {
   for (const d of a.deaths) {
@@ -1371,27 +1387,31 @@ function draw() {
   ctx.clearRect(0, 0, size, size);
   const p = state.pulls[state.sel];
   // arena
-  // floor: worn stone disc with a gilded rim
-  const fg = ctx.createRadialGradient(X(ARENA.x), Y(ARENA.y), L(2), X(ARENA.x), Y(ARENA.y), L(ARENA.r));
+  // floor: worn stone with a gilded rim, shaped like this content's arena
+  const HW = arenaHW(), HH = arenaHH(), RR = Math.max(HW, HH);
+  const fg = ctx.createRadialGradient(X(ARENA.x), Y(ARENA.y), L(2), X(ARENA.x), Y(ARENA.y), L(RR * 1.1));
   fg.addColorStop(0, '#2c3446'); fg.addColorStop(0.7, '#1b2131'); fg.addColorStop(1, '#10141f');
   ctx.fillStyle = fg;
-  ctx.beginPath(); ctx.arc(X(ARENA.x), Y(ARENA.y), L(ARENA.r), 0, Math.PI * 2); ctx.fill();
+  arenaPath(0); ctx.fill();
   ctx.strokeStyle = '#0c0c0e'; ctx.lineWidth = 6; ctx.stroke();
   ctx.strokeStyle = '#b89a5c'; ctx.lineWidth = 2; ctx.stroke();
-  ctx.strokeStyle = 'rgba(243,223,170,.35)'; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.arc(X(ARENA.x), Y(ARENA.y), L(ARENA.r) - 5, 0, Math.PI * 2); ctx.stroke();
-  for (const rr of [ARENA.r * 0.33, ARENA.r * 0.66]) { ctx.strokeStyle = 'rgba(255,255,255,.05)'; ctx.beginPath(); ctx.arc(X(ARENA.x), Y(ARENA.y), L(rr), 0, Math.PI * 2); ctx.stroke(); }
-  ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,255,.035)';
-  for (let k = -ARENA.r; k <= ARENA.r; k += 5) {
-    const half = Math.sqrt(Math.max(0, ARENA.r * ARENA.r - k * k));
-    ctx.beginPath(); ctx.moveTo(X(ARENA.x + k), Y(ARENA.y - half)); ctx.lineTo(X(ARENA.x + k), Y(ARENA.y + half)); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(X(ARENA.x - half), Y(ARENA.y + k)); ctx.lineTo(X(ARENA.x + half), Y(ARENA.y + k)); ctx.stroke();
+  ctx.strokeStyle = 'rgba(243,223,170,.32)'; ctx.lineWidth = 1;
+  arenaPath(-5 / view.s); ctx.stroke();
+  ctx.save(); arenaPath(0); ctx.clip();
+  if (ARENA.shape !== 'rect') {
+    for (const rr of [ARENA.r * 0.33, ARENA.r * 0.66]) { ctx.strokeStyle = 'rgba(255,255,255,.05)'; ctx.beginPath(); ctx.arc(X(ARENA.x), Y(ARENA.y), L(rr), 0, Math.PI * 2); ctx.stroke(); }
   }
+  ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,255,.035)';
+  for (let k = -Math.ceil(RR / 5) * 5; k <= RR; k += 5) {
+    ctx.beginPath(); ctx.moveTo(X(ARENA.x + k), Y(ARENA.y - RR)); ctx.lineTo(X(ARENA.x + k), Y(ARENA.y + RR)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(X(ARENA.x - RR), Y(ARENA.y + k)); ctx.lineTo(X(ARENA.x + RR), Y(ARENA.y + k)); ctx.stroke();
+  }
+  ctx.restore();
   ctx.fillStyle = '#d6ba78'; ctx.font = '700 13px "Noto Sans JP", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText('北', X(ARENA.x), Y(ARENA.y - ARENA.r - 1.6));
-  ctx.fillText('南', X(ARENA.x), Y(ARENA.y + ARENA.r + 1.6));
-  ctx.fillText('西', X(ARENA.x - ARENA.r - 1.6), Y(ARENA.y));
-  ctx.fillText('東', X(ARENA.x + ARENA.r + 1.6), Y(ARENA.y));
+  ctx.fillText('北', X(ARENA.x), Y(ARENA.y - HH - 1.6));
+  ctx.fillText('南', X(ARENA.x), Y(ARENA.y + HH + 1.6));
+  ctx.fillText('西', X(ARENA.x - HW - 1.6), Y(ARENA.y));
+  ctx.fillText('東', X(ARENA.x + HW + 1.6), Y(ARENA.y));
   if (!p) return;
   const a = state.analyses[state.sel];
   const t = state.t;

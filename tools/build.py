@@ -7,7 +7,11 @@ db = json.loads((root / 'data' / 'fru.json').read_text(encoding='utf-8'))
 for k in ('9D0B', '9D0C', '9D0D'):
     if k in db['shapes']:
         db['shapes'][k]['inner'] = 4
-db['arena'] = {'x': 100, 'y': 100, 'r': 20}
+# known arenas by zone id (hex, from log line 01) or zone name
+db['arenas'] = {
+    '4D6': {'shape': 'circle', 'x': 100, 'y': 100, 'r': 20},
+    'Futures Rewritten (Ultimate)': {'shape': 'circle', 'x': 100, 'y': 100, 'r': 20},
+}
 html = (root / 'src' / 'viewer.html').read_text(encoding='utf-8')
 html = html.replace('/*CSS*/', (root / 'src' / 'style.css').read_text(encoding='utf-8'))
 html = html.replace('/*CORE*/', (root / 'src' / 'core.js').read_text(encoding='utf-8'))

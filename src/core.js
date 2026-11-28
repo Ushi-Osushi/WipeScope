@@ -114,7 +114,7 @@
     rel(t) { return t - this.cur.t0; }
     newPull(t, raw) {
       this.cur = {
-        waymarks: Object.assign({}, this.waymarks || {}), t0: t, startLocal: raw ? raw.slice(0, 19).replace('T', ' ') : '', zone: this.zone, party: this.party.slice(), pos: {}, events: [], deaths: [], casts: [],
+        waymarks: Object.assign({}, this.waymarks || {}), zoneId: this.zoneId, t0: t, startLocal: raw ? raw.slice(0, 19).replace('T', ' ') : '', zone: this.zone, party: this.party.slice(), pos: {}, events: [], deaths: [], casts: [],
         status: [], marks: [], tethers: [], enemies: {}, end: null, endReason: null, index: this.pulls.length + 1,
       };
     }
@@ -382,6 +382,50 @@
     return out;
   }
 
+  // ---------- arena shape ----------
+  // Known arenas come from content data (db.arenas by zone id or zone name);
+  // otherwise the shape is inferred from where the party actually stood.
+  const ARENA_SIZES = [10, 12, 14, 15, 16, 18, 20, 22, 24, 25, 28, 30, 35, 40, 45, 50];
+  // smallest standard size that still contains v (allowing for hitboxes), else v itself
+  const snapSize = (v) => { for (const s of ARENA_SIZES) if (s >= v - 0.6 && s - v < 2.6) return s; return v; };
+  const pct = (arr, p) => { if (!arr.length) return 0; const a = arr.slice().sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.floor(p * a.length))]; };
+  function detectArena(pull, db) {
+    const known = db && db.arenas && (db.arenas[pull.zoneId] || db.arenas[pull.zone]);
+    if (known) return Object.assign({ source: 'data' }, known);
+    const xs = [], ys = [];
+    for (const id of pull.party || []) for (const row of pull.pos[id] || []) { if (row[4] === 0) continue; xs.push(row[1]); ys.push(row[2]); }
+    if (xs.length < 60) return { shape: 'circle', x: 100, y: 100, r: 20, source: 'default' };
+    let cx = (pct(xs, 0.01) + pct(xs, 0.99)) / 2, cy = (pct(ys, 0.01) + pct(ys, 0.99)) / 2;
+    // most arenas are centred on round numbers (e.g. 100,100)
+    const snapC = (v) => (Math.abs(v - Math.round(v / 10) * 10) < 2.5 ? Math.round(v / 10) * 10 : Math.round(v));
+    cx = snapC(cx); cy = snapC(cy);
+    // how far the party reached in each direction (16 sectors)
+    const bins = Array.from({ length: 16 }, () => []);
+    const dist = [], ax = [], ay = [];
+    for (let i = 0; i < xs.length; i++) {
+      const dx = xs[i] - cx, dy = ys[i] - cy, d = Math.hypot(dx, dy);
+      dist.push(d); ax.push(Math.abs(dx)); ay.push(Math.abs(dy));
+      const k = ((Math.round(Math.atan2(dy, dx) / (Math.PI / 8)) % 16) + 16) % 16;
+      bins[k].push(d);
+    }
+    const reach = bins.map((b) => (b.length >= 12 ? pct(b, 0.98) : null));
+    const avg = (ks) => { const v = ks.map((k) => reach[k]).filter((x) => x !== null); return v.length ? v.reduce((p, q) => p + q, 0) / v.length : null; };
+    const cardinal = avg([0, 4, 8, 12]), diagonal = avg([2, 6, 10, 14]);
+    // a square lets you go ~1.41x farther toward the corners than toward the walls; a circle does not
+    const corners = cardinal && diagonal && diagonal / cardinal > 1.18;
+    if (corners) {
+      const hw = snapSize(pct(ax, 0.99) + 0.6), hh = snapSize(pct(ay, 0.99) + 0.6);
+      const sq = Math.abs(hw - hh) <= 2;
+      return { shape: 'rect', x: cx, y: cy, hw: sq ? Math.max(hw, hh) : hw, hh: sq ? Math.max(hw, hh) : hh, source: 'auto' };
+    }
+    return { shape: 'circle', x: cx, y: cy, r: snapSize(pct(dist, 0.99) + 0.6), source: 'auto' };
+  }
+  // distance to the arena edge (<= 0 means at / beyond the wall)
+  function edgeGap(arena, x, y) {
+    if (arena.shape === 'rect') return Math.min(arena.hw - Math.abs(x - arena.x), arena.hh - Math.abs(y - arena.y));
+    return arena.r - Math.hypot(x - arena.x, y - arena.y);
+  }
+
   function analyze(pull, db, stats) {
     db = db || {};
     const oopsy = Object.assign({}, db.oopsy || {}, FAIL_EXTRA);
@@ -515,7 +559,7 @@
 
     const evByTgt = {};
     for (const e of pull.events) if (e.tgt) (evByTgt[e.tgt] = evByTgt[e.tgt] || []).push(e);
-    const ARENA = db.arena || { x: 100, y: 100, r: 20 };
+    const arena = detectArena(pull, db);
     const deathReports = [];
     for (const d of deaths) {
       const evs = (evByTgt[d.id] || []).filter((e) => e.t <= d.t + 80 && e.t >= d.t - 12000);
@@ -535,7 +579,7 @@
       const vuln = st.filter((s) => s.enemy && /被.*ダメージ(増加|上昇)/.test(s.name));
       const kb = [...evs].reverse().find((e) => e.t >= d.t - 4000 && oopsy[e.id] && oopsy[e.id].cat === 'knockback');
       const lastPos = sampleAt(pos, d.t);
-      const distC = lastPos ? Math.hypot(lastPos[1] - ARENA.x, lastPos[2] - ARENA.y) : 0;
+      const atWall = lastPos ? edgeGap(arena, lastPos[1], lastPos[2]) <= 1.5 : false;
       let cls = 'unknown', reason = '', cause = '';
       const facts = [];
       const o = blowEv ? (oopsy[blowEv.id] || null) : null;
@@ -552,10 +596,10 @@
       const nSh = ma.player.filter((x) => x.kind === 'shield').length;
       const set = (c, k, ...f) => { cls = c; cause = k; facts.push(...f.filter(Boolean)); };
       if (!blowEv && kb) {
-        if (distC >= ARENA.r - 1.5) set('gimmick', 'ノックバックで場外（壁）', `${kb.name} で飛ばされた`);
+        if (atWall) set('gimmick', 'ノックバックで場外（壁）', `${kb.name} で飛ばされた`);
         else set('gimmick', 'ノックバック後に死亡', `${kb.name} で飛ばされた`);
       } else if (!blowEv) {
-        if (distC >= ARENA.r - 1.5) set('gimmick', '場外（壁）に接触');
+        if (atWall) set('gimmick', '場外（壁）に接触');
         else set('gimmick', '即死・ギミック処理失敗の疑い', '直前に被ダメージなし');
       } else if (isFail) {
         set('gimmick', '失敗判定の技で死亡');
@@ -678,7 +722,7 @@
     // furthest boss/phase reached
     return {
       category, categoryLabel: category === 'clear' ? 'クリア' : CLS_LABEL[category] || category,
-      headline, card, root, chain, issues: merged, deaths: deathReports,
+      headline, card, arena, root, chain, issues: merged, deaths: deathReports,
       finalBlow: fb ? { t: fb.t, name: fb.name, id: fb.id, n: finalBlow.lethal.length, enrage: fbEnr } : null,
       lastBoss: phaseAt(pull.end), lastMech: (lastCastBefore(pull.end) || {}).name || '', duration: pull.end,
       groups,
@@ -860,7 +904,7 @@
     return pull;
   }
 
-  const api = { fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
+  const api = { detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WipeScope = api;
 })(typeof window !== 'undefined' ? window : globalThis);

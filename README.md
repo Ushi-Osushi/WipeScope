@@ -115,6 +115,7 @@ src/core.js          ログのパーサーと判定ロジック（ブラウザ /
 src/viewer.html      画面（ビルドで core.js・style.css・判定データ・API の URL を埋め込む）
 src/style.css        デザイン
 data/fru.json        コンテンツ別データ（範囲の形・失敗技・時間切れ技）
+                     ※ フィールドの形は tools/build.py の arenas（ゾーンID／ゾーン名）で指定。未登録のコンテンツは、トライ中の立ち位置から円形・四角形と大きさを自動で推定
 data/config.json     共有サーバーの URL
 tools/build.py       docs/index.html を生成
 worker/              共有サーバー（Cloudflare Worker）
