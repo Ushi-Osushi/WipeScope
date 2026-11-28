@@ -417,7 +417,8 @@ details.sub > summary { font-family: "Noto Serif JP", serif; font-weight: 700; c
         <li>名前は自由。Redirect URL に <code id="fflRedirect"></code> を入れ、Public Client（PKCE）にチェック</li>
         <li>発行された Client ID を下に貼って保存</li>
       </ol>
-      <div class="row"><input type="text" id="fflClient" placeholder="Client ID"><button id="fflSave">保存</button></div>
+      <div class="row"><input type="text" id="fflClient" placeholder="Client ID を貼り付け（自動で保存されます）" autocomplete="off" spellcheck="false"><button id="fflSave">保存</button></div>
+      <div class="note" id="fflSaved"></div>
       <div class="note">Client ID はこのブラウザにだけ保存されます。FF Logs から読み込んだトライは共有（ライブ共有・保存される共有）には載りません。</div>
     </details>
   </div>
@@ -2147,9 +2148,27 @@ async function fflImport(input) {
 }
 $('#fflRedirect').textContent = FFL.redirect;
 $('#fflClient').value = FFL.client;
+function showFflSaved() {
+  const c = FFL.client;
+  $('#fflSaved').innerHTML = c ? `<span style="color:var(--ok)">✓ 保存済み</span>（${esc(c.slice(0, 8))}…）` : 'まだ保存されていません';
+}
+// save as soon as an ID is pasted / typed (no separate step needed)
+function saveFflClient() {
+  const v = $('#fflClient').value.trim();
+  if (v === FFL.client) { showFflSaved(); return; }
+  FFL.client = v;
+  // a different client needs a new login
+  try { sessionStorage.removeItem('wipescope.ffl.token'); } catch (e) { /* ignore */ }
+  showFflSaved();
+}
+showFflSaved();
 if (!FFL.client) $('#fflSetup').open = true;
-$('#fflSave').onclick = () => { FFL.client = $('#fflClient').value.trim(); $('#fflState').textContent = FFL.client ? 'Client ID を保存しました' : ''; $('#fflSetup').open = !FFL.client; };
-$('#fflLoad').onclick = () => fflImport($('#fflUrl').value);
+$('#fflClient').addEventListener('input', saveFflClient);
+$('#fflClient').addEventListener('change', saveFflClient);
+$('#fflClient').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveFflClient(); });
+$('#fflSave').onclick = saveFflClient;
+$('#fflUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') { saveFflClient(); fflImport($('#fflUrl').value); } });
+$('#fflLoad').onclick = () => { saveFflClient(); fflImport($('#fflUrl').value); };
 fflHandleRedirect();
 
 // ---------- pull list ----------
