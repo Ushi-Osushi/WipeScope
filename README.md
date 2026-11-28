@@ -112,7 +112,8 @@ https://ushi-osushi.github.io/WipeScope/ で公開されます。
 
 ```
 src/core.js          ログのパーサーと判定ロジック（ブラウザ / Node 共通）
-src/viewer.html      画面（ビルドで core.js・判定データ・API の URL を埋め込む）
+src/viewer.html      画面（ビルドで core.js・style.css・判定データ・API の URL を埋め込む）
+src/style.css        デザイン
 data/fru.json        コンテンツ別データ（範囲の形・失敗技・時間切れ技）
 data/config.json     共有サーバーの URL
 tools/build.py       docs/index.html を生成

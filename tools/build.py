@@ -9,6 +9,7 @@ for k in ('9D0B', '9D0C', '9D0D'):
         db['shapes'][k]['inner'] = 4
 db['arena'] = {'x': 100, 'y': 100, 'r': 20}
 html = (root / 'src' / 'viewer.html').read_text(encoding='utf-8')
+html = html.replace('/*CSS*/', (root / 'src' / 'style.css').read_text(encoding='utf-8'))
 html = html.replace('/*CORE*/', (root / 'src' / 'core.js').read_text(encoding='utf-8'))
 html = html.replace('/*DB*/', json.dumps(db, ensure_ascii=False, separators=(',', ':')))
 import sys
