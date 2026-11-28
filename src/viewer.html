@@ -302,7 +302,7 @@ button.on, #shareBtn.on { background: linear-gradient(180deg, #46608a, #263752);
       <button id="back10" title="10秒戻る">−10s</button>
       <button id="toRoot" title="原因の10秒前へ">原因へ</button>
       <span id="time">0:00.0</span>
-      <label class="ck" id="followWrap" hidden><input type="checkbox" id="follow" checked> ホストに合わせる</label>
+      <label class="ck" id="followWrap" hidden><input type="checkbox" id="follow"> ホストの画面に合わせる</label>
       <canvas id="tl"></canvas>
     </div>
   </main>
@@ -473,9 +473,20 @@ function startLive() {
 }
 if (window.OverlayPluginApi || /OVERLAY_WS=/.test(location.search)) startLive();
 
-function toast(msg) {
+function toast(msg, onClick) {
   const t = $('#toast'); t.textContent = msg; t.style.display = 'block';
-  clearTimeout(toast._h); toast._h = setTimeout(() => (t.style.display = 'none'), 4000);
+  t.style.cursor = onClick ? 'pointer' : 'default';
+  t.onclick = onClick ? () => { t.style.display = 'none'; onClick(); } : null;
+  clearTimeout(toast._h); toast._h = setTimeout(() => (t.style.display = 'none'), onClick ? 8000 : 4000);
+}
+// a viewer who browses freely is not pulled away: announce the new trial and let them open it
+function announceNewPull(p) {
+  const i = state.pulls.indexOf(p);
+  toast(`新しいトライ #${p.index}: ${state.analyses[i].categoryLabel}（クリックで表示）`, () => {
+    unfollow(); selectPull(state.pulls.indexOf(p), $('#autoplay').checked);
+  });
+  flashTitle();
+  renderPullList();
 }
 
 // ---------- folder watching (File System Access API) ----------
@@ -908,10 +919,9 @@ async function syncRoom(first, wantStart, wantT) {
     if (wantT !== null && wantT !== undefined) seek(parseFloat(wantT) * 1000);
   } else {
     const last = got[got.length - 1];
-    toast(`新しいトライ #${last.index}: ${state.analyses[state.pulls.indexOf(last)].categoryLabel}`);
-    flashTitle();
-    if (wasAtLatest || state.sel < 0) selectPull(state.pulls.indexOf(last), $('#autoplay').checked);
-    else renderPullList();
+    if (state.sel < 0) selectPull(state.pulls.indexOf(last), false);
+    else if (P.member && P.follow) renderPullList();          // the host's view will move us
+    else announceNewPull(last);
   }
 }
 window.__wsShare = S;
@@ -919,7 +929,7 @@ window.__wsShare = S;
 // ---------- live share (P2P / WebRTC, no server of our own) ----------
 // The host's browser keeps the trials and sends them directly to everyone who opens the link.
 // Signalling uses the public PeerJS server (override: localStorage 'wipescope.peer' = {"host":..,"port":..,"path":..,"secure":..}).
-const P = { peer: null, id: null, host: false, conns: [], anon: false, title: '', member: false, conn: null, follow: true, lastView: '', retry: null };
+const P = { peer: null, id: null, host: false, conns: [], anon: false, title: '', member: false, conn: null, follow: false, lastView: '', retry: null };
 function peerOpts() {
   const o = lsGet('wipescope.peer') || {};
   return Object.assign({ debug: 0, config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }] } }, o);
@@ -957,6 +967,8 @@ async function startLiveHost(title, anon, fixedId) {
       for (const p of state.pulls) conn.send(await pullPacket(p));
       sendView(true, conn);
     });
+    // a member switched "follow the host" on: send where we are right now
+    conn.on('data', (m) => { if (m && m.type === 'want-view') sendView(true, conn); });
     const drop = () => { P.conns = P.conns.filter((c) => c !== conn); updateLiveBar(); renderShare(); };
     conn.on('close', drop); conn.on('error', drop);
   });
@@ -1064,10 +1076,8 @@ async function onHostData(msg) {
     analyzeAll(); updateLiveBar();
     $('#status').textContent = `${P.title || 'ライブ共有'} · ${state.pulls.length} トライ`;
     if (first) selectPull(state.pulls.indexOf(p), false);
-    else if (!P.follow) {
-      toast(`新しいトライ #${p.index}: ${state.analyses[state.pulls.indexOf(p)].categoryLabel}`);
-      if (wasAtLatest) selectPull(state.pulls.indexOf(p), $('#autoplay').checked); else renderPullList();
-    } else renderPullList();
+    else if (!P.follow) announceNewPull(p);
+    else renderPullList();
     if (pendingView) { const v = pendingView; pendingView = null; applyView(v); }
     return;
   }
@@ -1084,9 +1094,12 @@ function applyView(v) {
 }
 // a member who takes control locally stops following the host
 function unfollow() {
-  if (P.member && P.follow) { P.follow = false; $('#follow').checked = false; toast('ホストへの同期を解除しました（右上で再開できます）'); }
+  if (P.member && P.follow) { P.follow = false; $('#follow').checked = false; toast('ホストの画面との同期を外しました（再生バーのチェックで再開できます）'); }
 }
-$('#follow').onchange = (e) => { P.follow = e.target.checked; if (P.follow) P.lastView = ''; };
+$('#follow').onchange = (e) => {
+  P.follow = e.target.checked;
+  if (P.follow && P.conn && P.conn.open) P.conn.send({ type: 'want-view' });
+};
 
 // ---------- pull list ----------
 function renderPullList() {
