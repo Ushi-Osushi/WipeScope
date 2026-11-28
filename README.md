@@ -58,6 +58,19 @@ FF14 の ACT（Advanced Combat Tracker）のログから、ワイプ（全滅）
 ### ログファイルを開く
 `Network_*.log` をドラッグ＆ドロップ（または「ログ」→「ログファイルを開く」）。過去のログの振り返りに。
 
+### FF Logs のレポートから読み込む
+FF Logs に上げたレポートの URL から、トライを読み込んで同じように判定・リプレイできます。
+
+**初回だけ、自分用の FF Logs API クライアントを作ります**（FF Logs の規約上、ツールに開発者の認証情報を埋め込めないため）。
+1. [FF Logs の API クライアント管理ページ](https://www.fflogs.com/api/clients/) で「Create Client」
+2. 名前は自由。Redirect URL に `https://ushi-osushi.github.io/WipeScope/` を入れ、Public Client（PKCE）にチェック
+3. 発行された Client ID を、WipeScope の「ログ」→「FF Logs のレポートから読み込む」→「初回の設定」に貼って保存
+
+あとはレポートの URL を貼って「読み込む」を押すだけです（初回は FF Logs のログイン画面が出ます）。
+- `#fight=5` のように戦闘を指定するとその戦闘だけ、`#fight=last` で最後の戦闘、指定なしでレポート内のボス戦をすべて読み込みます
+- 自分が見られるレポート（公開レポートと、自分のアカウントの非公開レポート）だけ読めます
+- FF Logs から読み込んだトライは、[FF Logs API 利用規約](https://articles.fflogs.com/help/rpg-logs-api-terms-of-service) に配慮して **共有（ライブ共有・保存される共有）には載りません**。保存もせず、ページを閉じると消えます
+
 ### OverlayPlugin のオーバーレイとして使う
 OverlayPlugin で新しいオーバーレイ（カスタム）を作り、URL にこのページの URL を入れると、
 ACT から直接ログを受け取ってワイプのたびに表示します。
@@ -118,5 +131,6 @@ python3 -m http.server 8765 -d docs                       # http://localhost:876
 - 失敗技・回避可能技・時間切れ技の分類: [cactbot](https://github.com/OverlayPlugin/cactbot)（Apache License 2.0）の oopsyraidsy / timeline データを参考
 - 範囲の形: [xivapi/ffxiv-datamining](https://github.com/xivapi/ffxiv-datamining) のゲームデータ
 - ライブ共有: [PeerJS](https://peerjs.com)（MIT License、docs/vendor に同梱）
+- FF Logs のデータ: [FF Logs](https://www.fflogs.com) API v2（各利用者が自分の API クライアントで取得）
 - フォント: Cinzel / Noto Sans JP / Noto Serif JP（SIL Open Font License, Google Fonts）
 - FINAL FANTASY XIV © SQUARE ENIX CO., LTD. All Rights Reserved. 本ツールはスクウェア・エニックスとは関係のない非公式ツールです。公式の画像・アイコン・ロゴは使用していません。

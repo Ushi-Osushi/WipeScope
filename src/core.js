@@ -35,6 +35,18 @@
     'シャドウウォール', 'シャドウヴィジル', 'シャドウヴィジル［被］', 'ダークマインド', 'オブレーション', 'リビングデッド',
     'ウォーキングデッド', 'カモフラージュ', 'ネビュラ', 'グレートネビュラ', 'ハート・オブ・ストーン', 'ハート・オブ・コランダム',
     'ボーライド', 'インビンシブル', 'アームズレングス', 'エクザルテーション', 'アクアヴェール', 'タウロコレ', 'クラーシス']);
+  // English client names (reports from FF Logs may use them)
+  addMit('boss', ['Reprisal', 'Addle', 'Feint', 'Dismantled']);
+  addMit('party', ['Sacred Soil', 'Desperate Measures', 'Collective Unconscious', 'Sun Sign', 'Temperance', 'Kerachole', 'Holos',
+    'Shield Samba', 'Troubadour', 'Tactician', 'Magick Barrier', 'Dark Missionary', 'Heart of Light', 'Passage of Arms',
+    'Fey Illumination', 'Seraphic Illumination', 'Shield Wall', 'Stronghold']);
+  addMit('shield', ['Galvanize', 'Seraphic Veil', 'Neutral Sect', 'Divine Veil', 'Improvised Finish', 'Eukrasian Prognosis',
+    'Eukrasian Diagnosis', 'Panhaima', 'Haima', 'Divine Benison', 'Divine Caress', 'Intersection', 'Radiant Aegis', 'Tempera Coat',
+    'Tempera Grassa', 'Shake It Off', 'Blackest Night', 'The Spire']);
+  addMit('self', ['Rampart', 'Sentinel', 'Guardian', 'Holy Sheltron', "Knight's Resolve", 'Intervention', 'Bulwark', 'Vengeance',
+    'Damnation', 'Bloodwhetting', 'Raw Intuition', 'Thrill of Battle', 'Holmgang', 'Shadow Wall', 'Shadowed Vigil', 'Dark Mind',
+    'Oblation', 'Living Dead', 'Walking Dead', 'Camouflage', 'Nebula', 'Great Nebula', 'Heart of Stone', 'Heart of Corundum',
+    'Superbolide', 'Hallowed Ground', "Arm's Length", 'Exaltation', 'Aquaveil', 'Taurochole', 'Krasis']);
   const MITIGATION = new Set(Object.keys(MIT_INFO));
   const ENEMY_SIDE_MIT = new Set(Object.keys(MIT_INFO).filter((n) => MIT_INFO[n] === 'boss'));
 
@@ -726,7 +738,129 @@
     return out;
   }
 
-  const api = { Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
+
+  // ---------- FF Logs (v2 GraphQL events) -> pull ----------
+  const FFL_JOB = {
+    Paladin: 'PLD', Warrior: 'WAR', DarkKnight: 'DRK', Gunbreaker: 'GNB', WhiteMage: 'WHM', Scholar: 'SCH', Astrologian: 'AST', Sage: 'SGE',
+    Monk: 'MNK', Dragoon: 'DRG', Ninja: 'NIN', Samurai: 'SAM', Reaper: 'RPR', Viper: 'VPR', Bard: 'BRD', Machinist: 'MCH', Dancer: 'DNC',
+    BlackMage: 'BLM', Summoner: 'SMN', RedMage: 'RDM', Pictomancer: 'PCT', BlueMage: 'BLU',
+  };
+  const STATUS_OFFSET = 1000000;
+  /**
+   * report: { code, title, startTime, zone, fights:[...], masterData:{actors, abilities} }
+   * fight:  { id, name, startTime, endTime, kill, friendlyPlayers, enemyNPCs:[{id}] }
+   * events: raw event objects for that fight (includeResources: true)
+   */
+  function fromFFLogs(report, fight, events, index) {
+    const actors = {}, abil = {};
+    for (const a of (report.masterData && report.masterData.actors) || []) actors[a.id] = a;
+    for (const a of (report.masterData && report.masterData.abilities) || []) abil[a.gameID] = a.name;
+    const P = (id) => '10' + id, N = (id) => '40' + id;
+    const partyRaw = new Set(fight.friendlyPlayers || []);
+    const enemyRaw = new Set((fight.enemyNPCs || []).map((x) => x.id));
+    const isEnemy = (id) => enemyRaw.has(id) || (actors[id] && (actors[id].type === 'NPC' || actors[id].type === 'Boss') && !actors[id].petOwner);
+    const aid = (id) => (partyRaw.has(id) ? P(id) : N(id));
+    // coordinates: FF Logs stores position as game units x100 (detect, in case that ever changes)
+    let big = 0, seen = 0;
+    for (const e of events) { const r = e.sourceResources || e.targetResources; if (r && typeof r.x === 'number') { seen++; if (Math.abs(r.x) > 1000) big++; } if (seen > 200) break; }
+    const ks = big > seen / 2 ? 0.01 : 1;
+    const kf = (f) => (typeof f !== 'number' ? null : Math.abs(f) > 7 ? f / 100 : f);
+    const t0 = fight.startTime;
+    const pull = {
+      t0: 0, startLocal: '', zone: (report.zone && report.zone.name) || fight.name || '', party: [...partyRaw].map(P), pos: {}, events: [], deaths: [],
+      casts: [], status: [], marks: [], tethers: [], enemies: {}, end: fight.endTime - fight.startTime,
+      endReason: fight.kill ? 'clear' : 'wipe', index: index || fight.id, names: {}, jobs: {}, waymarks: {},
+      _source: 'fflogs', _fflogs: { code: report.code, fight: fight.id, title: report.title || '' },
+    };
+    const d = new Date(report.startTime + fight.startTime);
+    const z = (n) => String(n).padStart(2, '0');
+    pull.startLocal = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`;
+    for (const id of partyRaw) {
+      const a = actors[id] || {};
+      pull.names[P(id)] = a.name || String(id);
+      pull.jobs[P(id)] = FFL_JOB[a.subType] || (a.subType || '?').slice(0, 3).toUpperCase();
+    }
+    const addPos = (id, t, r) => {
+      if (!r || typeof r.x !== 'number') return;
+      const arr = pull.pos[id] || (pull.pos[id] = []);
+      const shield = r.absorb && r.maxHitPoints ? Math.round(r.absorb / r.maxHitPoints * 100) : 0;
+      const row = [t, Math.round(r.x * ks * 100) / 100, Math.round(r.y * ks * 100) / 100, kf(r.facing), r.hitPoints, r.maxHitPoints, shield];
+      const last = arr[arr.length - 1];
+      if (last && t - last[0] < 100) arr[arr.length - 1] = row; else arr.push(row);
+      if (id[0] === '4') {
+        const en = pull.enemies[id] || (pull.enemies[id] = { name: (actors[id.slice(2)] || {}).name || id, maxhp: 0 });
+        if (r.maxHitPoints > en.maxhp) en.maxhp = r.maxHitPoints;
+      }
+    };
+    const hex = (n) => (n >>> 0).toString(16).toUpperCase();
+    const useCalc = events.some((e) => e.type === 'calculateddamage');
+    const pendingCast = {};
+    for (const e of events) {
+      const t = e.timestamp - t0;
+      const sid = e.sourceID, tid = e.targetID;
+      const gid = e.abilityGameID != null ? e.abilityGameID : (e.ability && e.ability.guid);
+      const gname = (e.ability && e.ability.name) || abil[gid] || '';
+      const src = sid != null ? aid(sid) : null, tgt = tid != null && tid >= 0 ? aid(tid) : null;
+      if (src && e.sourceResources) addPos(src, t, e.sourceResources);
+      if (tgt && e.targetResources) addPos(tgt, t, e.targetResources);
+      if (sid != null && isEnemy(sid) && !pull.enemies[src]) pull.enemies[src] = { name: (actors[sid] || {}).name || src, maxhp: 0 };
+      switch (e.type) {
+        case 'calculateddamage': case 'damage': case 'instakill': {
+          if (e.type === 'damage' && useCalc && e.packetID != null) break;   // already counted via calculateddamage
+          if (e.tick) break;                                                   // DoT ticks
+          if (sid == null || !isEnemy(sid) || (tid != null && !partyRaw.has(tid))) break;
+          const tr = e.targetResources || {}, sr = e.sourceResources || {};
+          const amount = e.type === 'instakill' ? (tr.maxHitPoints || 0) : (e.hitType === 0 ? 0 : (e.amount || 0) + (e.absorbed || 0));
+          pull.events.push({ t, src, id: hex(gid), name: gname, tgt, dmg: amount, kind: amount ? 'dmg' : 'miss',
+            hp: tr.hitPoints != null ? tr.hitPoints : null, mhp: tr.maxHitPoints || null, seq: e.packetID != null ? String(e.packetID) : '',
+            idx: null, n: null, sx: sr.x != null ? sr.x * ks : null, sy: sr.y != null ? sr.y * ks : null, sh: kf(sr.facing),
+            tx: tr.x != null ? tr.x * ks : null, ty: tr.y != null ? tr.y * ks : null });
+          break;
+        }
+        case 'begincast':
+          if (sid != null && isEnemy(sid)) {
+            const r = e.sourceResources || {};
+            const c = { t, src, srcName: (actors[sid] || {}).name || '', id: hex(gid), name: gname, dur: e.duration ? e.duration / 1000 : 0,
+              tgt: tgt || '', x: r.x != null ? r.x * ks : null, y: r.y != null ? r.y * ks : null, h: kf(r.facing) };
+            if (c.x === null) { const a = pull.pos[src]; const l = a && a[a.length - 1]; if (l) { c.x = l[1]; c.y = l[2]; c.h = l[3]; } }
+            pull.casts.push(c); pendingCast[src + '|' + gid] = c;
+          }
+          break;
+        case 'cast': {
+          const c = pendingCast[src + '|' + gid];
+          if (c && !c.dur) c.dur = Math.max(0, (t - c.t) / 1000);
+          delete pendingCast[src + '|' + gid];
+          break;
+        }
+        case 'death':
+          if (tid != null && partyRaw.has(tid)) pull.deaths.push({ t, id: P(tid), by: src || '', byName: src ? ((actors[sid] || {}).name || '') : '' });
+          break;
+        case 'applybuff': case 'applydebuff': case 'refreshbuff': case 'refreshdebuff':
+        case 'removebuff': case 'removedebuff': case 'applybuffstack': case 'applydebuffstack': {
+          if (gid == null || tgt == null) break;
+          const on = !/^remove/.test(e.type);
+          const statusId = gid >= STATUS_OFFSET ? gid - STATUS_OFFSET : gid;
+          const enemySrc = sid != null && isEnemy(sid);
+          const keep = (partyRaw.has(tid) && (enemySrc || MITIGATION.has(gname))) || (isEnemy(tid) && ENEMY_SIDE_MIT.has(gname));
+          if (!keep) break;
+          pull.status.push({ t, on, sid: hex(statusId), name: gname, dur: e.duration ? e.duration / 1000 : null, src: src || '', tgt,
+            cnt: e.stack != null ? String(e.stack).padStart(2, '0') : '00', enemy: enemySrc });
+          break;
+        }
+        case 'headmarker':
+          if (tgt) pull.marks.push({ t, tgt, id: hex(e.markerID || 0).padStart(4, '0') });
+          break;
+        case 'tether':
+          if (src && tgt) pull.tethers.push({ t, a: src, b: tgt, id: hex(e.tetherID || 0) });
+          break;
+      }
+    }
+    for (const [id, e] of Object.entries(pull.enemies)) pull.names[id] = e.name;
+    pull.events.sort((a, b) => a.t - b.t); pull.status.sort((a, b) => a.t - b.t); pull.casts.sort((a, b) => a.t - b.t);
+    return pull;
+  }
+
+  const api = { fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WipeScope = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -261,6 +261,10 @@ button.on, #shareBtn.on { background: linear-gradient(180deg, #46608a, #263752);
 .pull .pc b { color: #fff4d6; }
 .pull .pa { font-size: 11px; color: #ffd9a0; }
 
+.pop input[type=text] { width: 100%; }
+.chip.c-ffl { background: linear-gradient(180deg, #5d6b8a, #39435a); color: #fff; }
+.vmeta a { color: var(--accent); }
+
 /* collapsible panels */
 details.fold { border-bottom: 1px solid rgba(140, 116, 68, .45); }
 details.fold > summary, details.sub > summary { list-style: none; cursor: pointer; user-select: none; }
@@ -402,6 +406,20 @@ details.sub > summary { font-family: "Noto Serif JP", serif; font-weight: 700; c
     <div class="row"><button id="openBtn">ログファイルを開く</button></div>
     <input id="file" type="file" accept=".log,.txt" hidden>
     <div class="note">Network_*.log をこの画面にドラッグ＆ドロップしても開けます</div>
+  </div>
+  <div class="grp" id="fflGrp">
+    <div class="lbl">FF Logs のレポートから読み込む</div>
+    <div class="row"><input type="text" id="fflUrl" placeholder="https://www.fflogs.com/reports/…"></div>
+    <div class="row"><button id="fflLoad">読み込む</button><span id="fflState" class="note"></span></div>
+    <details class="sub" id="fflSetup"><summary>初回の設定（FF Logs の API クライアント）</summary>
+      <ol class="note" style="padding-left:18px;margin:4px 0">
+        <li><a href="https://www.fflogs.com/api/clients/" target="_blank" rel="noopener">FF Logs の API クライアント管理ページ</a>で「Create Client」</li>
+        <li>名前は自由。Redirect URL に <code id="fflRedirect"></code> を入れ、Public Client（PKCE）にチェック</li>
+        <li>発行された Client ID を下に貼って保存</li>
+      </ol>
+      <div class="row"><input type="text" id="fflClient" placeholder="Client ID"><button id="fflSave">保存</button></div>
+      <div class="note">Client ID はこのブラウザにだけ保存されます。FF Logs から読み込んだトライは共有（ライブ共有・保存される共有）には載りません。</div>
+    </details>
   </div>
 </div>
 <div id="optPanel" class="pop">
@@ -774,6 +792,7 @@ async function startHosting(resume) {
   $('#shareBtn').classList.add('on');
 }
 function enqueueShare(p) {
+  if (p._source === 'fflogs') return;          // FF Logs data is not redistributed
   if (!S.hosting || p._shared || p._queued) return;
   p._queued = true; S.queue.push(p); pumpUploads();
 }
@@ -1021,7 +1040,7 @@ async function startLiveHost(title, anon, fixedId) {
     conn.on('open', async () => {
       P.conns.push(conn); updateLiveBar(); renderShare();
       conn.send({ type: 'hello', title: P.title, total: state.pulls.length });
-      for (const p of state.pulls) conn.send(await pullPacket(p));
+      for (const p of state.pulls) if (p._source !== 'fflogs') conn.send(await pullPacket(p));
       sendView(true, conn);
     });
     // a member switched "follow the host" on: send where we are right now
@@ -1031,6 +1050,7 @@ async function startLiveHost(title, anon, fixedId) {
   });
 }
 async function broadcastPull(p) {
+  if (p._source === 'fflogs') return;
   if (!P.host || !P.conns.length || p._sent) return;
   p._sent = true;
   const pkt = await pullPacket(p);
@@ -1158,6 +1178,114 @@ $('#follow').onchange = (e) => {
   if (P.follow && P.conn && P.conn.open) P.conn.send({ type: 'want-view' });
 };
 
+// ---------- FF Logs import (each user's own API client, PKCE; data kept in memory only) ----------
+const FFL = {
+  redirect: location.origin + location.pathname,
+  get client() { try { return localStorage.getItem('wipescope.ffl.client') || ''; } catch (e) { return ''; } },
+  set client(v) { try { localStorage.setItem('wipescope.ffl.client', v); } catch (e) { /* ignore */ } },
+  get token() {
+    try { const t = JSON.parse(sessionStorage.getItem('wipescope.ffl.token') || 'null'); return t && t.exp > Date.now() + 60000 ? t.access_token : null; } catch (e) { return null; }
+  },
+  set token(t) { try { sessionStorage.setItem('wipescope.ffl.token', JSON.stringify(t)); } catch (e) { /* ignore */ } },
+};
+const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const randStr = (n) => b64url(crypto.getRandomValues(new Uint8Array(n)));
+function parseFFLogsUrl(s) {
+  const m = /reports\/([A-Za-z0-9]{8,32})/.exec(s || '') || /^\s*([A-Za-z0-9]{16})\s*$/.exec(s || '');
+  if (!m) return null;
+  const f = /[#?&]fight=(\d+|last)/.exec(s || '');
+  return { code: m[1], fight: f ? f[1] : null };
+}
+async function fflLogin(pending) {
+  const verifier = randStr(48);
+  const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  const st = randStr(16);
+  try { sessionStorage.setItem('wipescope.ffl.pkce', JSON.stringify({ verifier, state: st, pending })); } catch (e) { /* ignore */ }
+  const q = new URLSearchParams({ client_id: FFL.client, code_challenge: challenge, code_challenge_method: 'S256', state: st, redirect_uri: FFL.redirect, response_type: 'code' });
+  location.href = 'https://www.fflogs.com/oauth/authorize?' + q.toString();
+}
+// back from FF Logs with ?code=&state=
+async function fflHandleRedirect() {
+  const u = new URL(location.href);
+  const code = u.searchParams.get('code'), st = u.searchParams.get('state');
+  if (!code || !st) return;
+  let saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem('wipescope.ffl.pkce') || 'null'); sessionStorage.removeItem('wipescope.ffl.pkce'); } catch (e) { /* ignore */ }
+  history.replaceState(null, '', location.pathname + location.hash);
+  if (!saved || saved.state !== st) { toast('FF Logs のログインを確認できませんでした'); return; }
+  try {
+    const r = await fetch('https://www.fflogs.com/oauth/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'authorization_code', client_id: FFL.client, code_verifier: saved.verifier, redirect_uri: FFL.redirect, code }) });
+    if (!r.ok) throw new Error('token ' + r.status);
+    const j = await r.json();
+    FFL.token = { access_token: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 };
+    if (saved.pending) { $('#fflUrl').value = saved.pending; fflImport(saved.pending); }
+  } catch (e) { toast('FF Logs のログインに失敗しました: ' + e.message); }
+}
+async function fflGql(query, variables) {
+  const r = await fetch('https://www.fflogs.com/api/v2/user', { method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + FFL.token }, body: JSON.stringify({ query, variables }) });
+  if (r.status === 401) { FFL.token = { access_token: '', exp: 0 }; throw new Error('ログインの期限が切れました。もう一度「読み込む」を押してください'); }
+  if (r.status === 429) throw new Error('FF Logs API の利用上限に達しました。しばらく待ってから試してください');
+  const j = await r.json();
+  if (j.errors && j.errors.length) throw new Error(j.errors[0].message);
+  return j.data;
+}
+const Q_REPORT = `query($code:String!){reportData{report(code:$code){code title startTime endTime zone{name}
+  fights{id name startTime endTime kill encounterID friendlyPlayers enemyNPCs{id gameID}}
+  masterData{actors{id name type subType petOwner gameID} abilities{gameID name type}}}}}`;
+const Q_EVENTS = `query($code:String!,$fid:[Int]!,$s:Float!,$e:Float!,$h:HostilityType!){reportData{report(code:$code){
+  events(fightIDs:$fid,startTime:$s,endTime:$e,includeResources:true,limit:10000,hostilityType:$h){data nextPageTimestamp}}}}`;
+async function fflFightEvents(code, f, onPage) {
+  const all = [];
+  for (const h of ['Friendlies', 'Enemies']) {
+    let s = f.startTime;
+    while (s !== null && s !== undefined && s < f.endTime + 1) {
+      const d = await fflGql(Q_EVENTS, { code, fid: [f.id], s, e: f.endTime, h });
+      const ev = d.reportData.report.events;
+      all.push(...(ev.data || []));
+      onPage && onPage(all.length);
+      s = ev.nextPageTimestamp;
+    }
+  }
+  return all.sort((a, b) => a.timestamp - b.timestamp);
+}
+async function fflImport(input) {
+  const ref = parseFFLogsUrl(input);
+  const stEl = $('#fflState');
+  if (!ref) { stEl.textContent = 'レポートのURLを確認してください'; return; }
+  if (!FFL.client) { stEl.textContent = '先に Client ID を設定してください'; $('#fflSetup').open = true; return; }
+  if (!FFL.token) { stEl.textContent = 'FF Logs にログインします…'; await fflLogin(input); return; }
+  try {
+    stEl.textContent = 'レポートを取得中…';
+    const rep = (await fflGql(Q_REPORT, { code: ref.code })).reportData.report;
+    if (!rep) throw new Error('レポートが見つかりません（非公開のレポートは本人のアカウントでのみ読めます）');
+    let fights = rep.fights.filter((f) => f.encounterID > 0);
+    if (ref.fight === 'last') fights = fights.slice(-1);
+    else if (ref.fight) fights = rep.fights.filter((f) => String(f.id) === ref.fight);
+    if (!fights.length) throw new Error('ボス戦が見つかりません');
+    closePops();
+    $('#drop').classList.add('hide');
+    for (let i = 0; i < fights.length; i++) {
+      const f = fights[i];
+      $('#status').textContent = `FF Logs: ${rep.title || rep.code} を読み込み中 ${i + 1}/${fights.length}`;
+      const evs = await fflFightEvents(rep.code, f, (n) => { $('#status').textContent = `FF Logs: ${i + 1}/${fights.length} 戦目のイベント ${n.toLocaleString()} 件`; });
+      const pull = WS.fromFFLogs(rep, f, evs, state.pulls.length + 1);
+      state.pulls.push(pull);
+      analyzeAll();
+      selectPull(state.pulls.length - 1, false);
+    }
+    $('#status').textContent = `FF Logs: ${rep.title || rep.code} · ${fights.length} 戦を読み込みました`;
+    stEl.textContent = '';
+  } catch (e) { stEl.textContent = 'エラー: ' + e.message; $('#status').textContent = 'FF Logs の読み込みに失敗しました'; }
+}
+$('#fflRedirect').textContent = FFL.redirect;
+$('#fflClient').value = FFL.client;
+if (!FFL.client) $('#fflSetup').open = true;
+$('#fflSave').onclick = () => { FFL.client = $('#fflClient').value.trim(); $('#fflState').textContent = FFL.client ? 'Client ID を保存しました' : ''; $('#fflSetup').open = !FFL.client; };
+$('#fflLoad').onclick = () => fflImport($('#fflUrl').value);
+fflHandleRedirect();
+
 // ---------- pull list ----------
 function renderPullList() {
   const el = $('#pulls');
@@ -1167,7 +1295,7 @@ function renderPullList() {
     const d = document.createElement('div');
     d.className = 'pull' + (i === state.sel ? ' sel' : '');
     d.innerHTML = `<div class="top"><b>#${p.index}</b> ${esc(p.startLocal.slice(11, 16))} · ${fmt(p.end)}
-      <span class="chip ${CAT_CLASS[a.category] || 'c-unknown'}">${esc(a.categoryLabel)}</span></div>
+      <span class="chip ${CAT_CLASS[a.category] || 'c-unknown'}">${esc(a.categoryLabel)}</span>${p._source === 'fflogs' ? '<span class="chip c-ffl">FF Logs</span>' : ''}</div>
       <div class="pc">${a.card && a.card.who ? whoChips(p, a.card.who === 'all' ? 'all' : a.card.who.slice(0, 2)) : ''}<b>${esc((a.card && a.card.cause) || a.headline)}</b></div>
       <div class="pa">${a.card && a.card.ability ? esc(a.card.ability) + ' · ' : ''}<span class="note">${esc(a.lastBoss)}${a.lastMech ? ' / ' + esc(a.lastMech) : ''}</span></div>`;
     d.onclick = () => { unfollow(); selectPull(i, false); if (isNarrow()) { setTab('info'); window.scrollTo({ top: 0, behavior: 'smooth' }); } };
@@ -1217,6 +1345,7 @@ function renderVerdict() {
   $('#verdictTitle').textContent = ` #${p.index}（${p.startLocal.slice(5, 16)}）`;
   $('#verdict').innerHTML = `<div><span class="chip ${CAT_CLASS[a.category]}" style="font-size:14px;padding:2px 12px">${esc(a.categoryLabel)}</span></div>
     <div class="vcard">${rows.join('')}</div>
+    ${p._fflogs ? `<div class="vmeta">データ: <a href="https://www.fflogs.com/reports/${encodeURIComponent(p._fflogs.code)}#fight=${p._fflogs.fight}" target="_blank" rel="noopener">FF Logs のレポート</a>（共有には載りません）</div>` : ''}
     <div class="vmeta">到達: ${esc(a.lastBoss)}${a.lastMech ? ' / ' + esc(a.lastMech) : ''} · 戦闘時間 ${fmt(a.duration)} · 失敗 ${counts.fail} · 注意 ${counts.warn} · 死亡 ${counts.death}</div>
     ${enrageBox(a)}
     ${chain ? subFold('chain', '全滅までの流れ', chain) : ''}`;
