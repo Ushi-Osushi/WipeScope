@@ -117,7 +117,7 @@
   <div class="row" style="justify-content:space-between;margin:12px 0 10px"><span>テーマ</span>
     <span class="seg" id="themeSeg"><button data-v="dark">ダーク</button><button data-v="light">ライト</button><button data-v="auto">端末に合わせる</button></span></div>
   <label class="ck"><input type="checkbox" id="autoplay" checked> ワイプしたら自動で再生する</label>
-  <label class="ck"><input type="checkbox" id="anon"> 名前を伏せる（ジョブの頭文字＋番号で表示）</label>
+  <label class="ck"><input type="checkbox" id="anon"> 名前を伏せる（ジョブ名で表示。同じジョブが2人いるときだけ番号を付ける）</label>
 </div>
 <div id="sharePanel" class="pop">
   <h3>固定メンバーと共有</h3>
@@ -174,13 +174,22 @@ const state = {
 };
 
 // ---------- names ----------
+const JOB_JA = {
+  PLD: 'ナイト', WAR: '戦士', DRK: '暗黒騎士', GNB: 'ガンブレイカー', WHM: '白魔道士', SCH: '学者', AST: '占星術師', SGE: '賢者',
+  MNK: 'モンク', DRG: '竜騎士', NIN: '忍者', SAM: '侍', RPR: 'リーパー', VPR: 'ヴァイパー',
+  BRD: '吟遊詩人', MCH: '機工士', DNC: '踊り子', BLM: '黒魔道士', SMN: '召喚士', RDM: '赤魔道士', PCT: 'ピクトマンサー', BLU: '青魔道士',
+};
+// with names hidden, party members are shown by job name; a number is added only when two players share a job
 function displayName(pull, id) {
   if (!id) return '?';
-  if (state.anon && pull.party.includes(id)) {
-    const j = pull.jobs[id] || '?';
-    return jobKana(j) + (pull.party.indexOf(id) + 1);
-  }
+  if (state.anon && pull.party.includes(id)) return jobName(pull, id);
   return pull.names[id] || id;
+}
+function jobName(pull, id) {
+  const j = pull.jobs[id] || '?';
+  const name = JOB_JA[j] || j;
+  const same = pull.party.filter((x) => (pull.jobs[x] || '?') === j);
+  return same.length > 1 ? name + (same.indexOf(id) + 1) : name;
 }
 function anonText(pull, text) {
   if (!state.anon) return text;
@@ -487,7 +496,7 @@ function roomUrl(extra) {
 }
 function anonPull(p) {
   const q = JSON.parse(JSON.stringify(p));
-  for (const id of q.party) q.names[id] = jobKana(q.jobs[id] || '?') + (q.party.indexOf(id) + 1);
+  for (const id of q.party) q.names[id] = jobName(q, id);
   return q;
 }
 async function api(path, opt) {
@@ -588,7 +597,7 @@ function renderSavedShare(el) {
     el.innerHTML = `<div class="note">共有を始めると、読み込んだトライとこれからのワイプがサーバーに保存され、URLを知っている人はいつでも同じリプレイを見られます。
         あなたがページを開いている間は、全員の画面をあなたの再生位置に合わせることもできます。</div>
       <div class="row"><input type="text" id="roomTitle" placeholder="名前（例：絶もう 固定）" value="${esc(new Date().toLocaleDateString('ja-JP'))}"></div>
-      <label class="ck"><input type="checkbox" id="roomAnon"> 名前を伏せて共有（ジョブの頭文字＋番号で表示）</label>
+      <label class="ck"><input type="checkbox" id="roomAnon"> 名前を伏せて共有（ジョブ名で表示）</label>
       <div class="row"><button id="mkRoom" class="primary">新しく共有を始める</button></div>
       ${saved ? `<div class="row"><button id="resRoom">前回の共有「${esc(saved.title || saved.room)}」に追加する（同じURL）</button></div>
       <div class="note">固定で1つのURLを使い続けるなら、毎回こちらを押してください。</div>` : ''}`;
@@ -625,7 +634,7 @@ function renderRoomShare(el) {
   const saved = lsGet('wipescope.host');
   el.innerHTML = `<div class="note">共有ルームを作ると、読み込んだトライとこれからのワイプがアップロードされ、URLを知っている人は全員同じリプレイを見られます。</div>
     <div class="row"><input type="text" id="roomTitle" placeholder="ルーム名（例：絶もう 8日目）" value="${esc(new Date().toLocaleDateString('ja-JP'))}"></div>
-    <label class="ck"><input type="checkbox" id="roomAnon"> 名前を伏せて共有（ジョブの頭文字＋番号で表示）</label>
+    <label class="ck"><input type="checkbox" id="roomAnon"> 名前を伏せて共有（ジョブ名で表示）</label>
     <div class="row"><button id="mkRoom">共有ルームを作る</button>${saved ? `<button id="resRoom">前回のルーム「${esc(saved.title || saved.room)}」に追加</button>` : ''}</div>
     <div class="note">データは共有サーバーに保存され、一定期間後に自動で削除されます。</div>`;
   $('#mkRoom').onclick = async () => {
@@ -828,7 +837,7 @@ function renderLiveShare(el) {
   el.innerHTML = `<div class="note">ライブ共有のURLを固定メンバーに送ると、全員が同じリプレイを同時に見られます。
       トライはあなたのブラウザから直接届くので、サーバーの準備は要りません。</div>
     <div class="row"><input type="text" id="liveTitle" placeholder="名前（例：絶もう 8日目）" value="${esc(new Date().toLocaleDateString('ja-JP'))}"></div>
-    <label class="ck"><input type="checkbox" id="liveAnon"> 名前を伏せて共有（ジョブの頭文字＋番号で表示）</label>
+    <label class="ck"><input type="checkbox" id="liveAnon"> 名前を伏せて共有（ジョブ名で表示）</label>
     <div class="row"><button id="mkLive" class="primary">ライブ共有を始める</button></div>
     <div class="note">共有はこのページを開いている間だけ有効です。</div>`;
   $('#mkLive').onclick = async () => { try { await startLiveHost($('#liveTitle').value.trim(), $('#liveAnon').checked); renderShare(); } catch (e) { toast(e.message); } };
@@ -1303,7 +1312,7 @@ document.querySelectorAll('#speedMenu button').forEach((b) => (b.onclick = (e) =
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.speedwrap')) $('#speedMenu').classList.remove('open'); });
 $('#back10').onclick = () => { unfollow(); seek(state.t - 10000); };
 $('#toRoot').onclick = () => { unfollow(); const a = state.analyses[state.sel]; if (a && a.root) seek(a.root.t - 10000); };
-$('#anon').onchange = (e) => { state.anon = e.target.checked; if (state.sel >= 0) { renderPullList(); renderVerdict(); renderIssues(); renderRecap(); } };
+$('#anon').onchange = (e) => { state.anon = e.target.checked; if (state.sel >= 0) { renderPullList(); renderVerdict(); renderIssues(); renderRecap(); hitsKey = ''; draw(); } };
 document.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return;
   if (['Space', 'ArrowLeft', 'ArrowRight'].includes(e.code)) unfollow();
