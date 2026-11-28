@@ -217,7 +217,8 @@ button.on, #shareBtn.on { background: linear-gradient(180deg, #46608a, #263752);
     <label class="ck" id="existingWrap" hidden><input type="checkbox" id="loadExisting" checked> 今日のログも読み込む</label>
     <span id="status">ACTの Network_*.log を開いてください</span>
     <span class="sp"></span>
-    <button id="shareBtn" hidden>共有</button>
+    <label class="ck" id="followWrap" hidden><input type="checkbox" id="follow" checked> ホストの画面に合わせる</label>
+    <button id="shareBtn">共有</button>
     <label class="ck"><input type="checkbox" id="anon"> 名前を伏せる</label>
     <label class="ck"><input type="checkbox" id="autoplay" checked> ワイプ時に自動再生</label>
     <span id="live">ライブ未接続</span>
@@ -1006,6 +1007,7 @@ async function loadFile(file) {
 
 function analyzeAll() {
   if (typeof S !== 'undefined' && S.hosting) for (const p of state.pulls) enqueueShare(p);
+  if (typeof P !== 'undefined' && P.host) for (const p of state.pulls) if (!p._sent && P.conns.length) broadcastPull(p);
   if (typeof updateRoomBar === 'function' && typeof S !== 'undefined' && S.room) updateRoomBar();
   state.stats = WS.buildStats(state.pulls);
   state.analyses = state.pulls.map((p) => WS.analyze(p, DB, state.stats));
@@ -1261,7 +1263,10 @@ function updateRoomBar() {
 }
 function renderShare() {
   const el = $('#shareBody');
-  if (!API_BASE) { el.innerHTML = '<div class="note">共有サーバーが設定されていません。</div>'; return; }
+  if (!S.room && !P.forceRoom) { renderLiveShare(el); return; }
+  renderRoomShare(el);
+}
+function renderRoomShare(el) {
   if (S.room) {
     const sceneBtn = state.sel >= 0 && state.pulls[state.sel] && state.pulls[state.sel]._rid !== undefined || S.hosting;
     el.innerHTML = `<div class="note">${S.hosting ? 'このURLを固定メンバーに送ると、全員が同じリプレイを見られます。新しいワイプは自動で追加されます。' : '共有ルームを表示中です。'}</div>
@@ -1295,7 +1300,7 @@ async function copyText(s) {
 }
 $('#shareBtn').onclick = () => { $('#sharePanel').classList.toggle('open'); renderShare(); };
 document.addEventListener('mousedown', (e) => { const sp = $('#sharePanel'); if (sp.classList.contains('open') && !sp.contains(e.target) && e.target.id !== 'shareBtn') sp.classList.remove('open'); });
-if (API_BASE) $('#shareBtn').hidden = false;
+
 
 // viewer: open a room from the URL (#r=ROOM&p=START&t=SECONDS)
 async function openRoomFromHash() {
@@ -1357,6 +1362,169 @@ async function syncRoom(first, wantStart, wantT) {
 }
 window.__wsShare = S;
 
+// ---------- live share (P2P / WebRTC, no server of our own) ----------
+// The host's browser keeps the trials and sends them directly to everyone who opens the link.
+// Signalling uses the public PeerJS server (override: localStorage 'wipescope.peer' = {"host":..,"port":..,"path":..,"secure":..}).
+const P = { peer: null, id: null, host: false, conns: [], anon: false, title: '', member: false, conn: null, follow: true, lastView: '', retry: null };
+function peerOpts() {
+  const o = lsGet('wipescope.peer') || {};
+  return Object.assign({ debug: 0, config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }] } }, o);
+}
+function loadPeerJs() {
+  if (window.Peer) return Promise.resolve();
+  return new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = 'vendor/peerjs.min.js';
+    s.onload = res; s.onerror = () => rej(new Error('PeerJS を読み込めませんでした'));
+    document.head.appendChild(s);
+  });
+}
+const liveUrl = (extra) => { const u = new URL(location.href); u.search = ''; u.hash = 'live=' + P.id + (extra || ''); return u.toString(); };
+async function pullPacket(p) {
+  const data = P.anon ? anonPull(p) : p;
+  const clean = Object.assign({}, data); delete clean._queued; delete clean._shared; delete clean._sent;
+  return { type: 'pull', index: p.index, start: p.startLocal, gz: await gzip(JSON.stringify(clean)) };
+}
+async function startLiveHost(title, anon) {
+  await loadPeerJs();
+  P.title = title; P.anon = anon; P.host = true;
+  const id = 'wipescope-' + Math.random().toString(36).slice(2, 8) + Math.random().toString(36).slice(2, 8);
+  P.peer = new window.Peer(id, peerOpts());
+  P.peer.on('open', (pid) => { P.id = pid; renderShare(); updateLiveBar(); $('#shareBtn').classList.add('on'); toast('ライブ共有を開始しました'); });
+  P.peer.on('error', (e) => { toast('ライブ共有のエラー: ' + (e.type || e.message)); });
+  P.peer.on('disconnected', () => { try { P.peer.reconnect(); } catch (e) { /* ignore */ } });
+  P.peer.on('connection', (conn) => {
+    conn.on('open', async () => {
+      P.conns.push(conn); updateLiveBar(); renderShare();
+      conn.send({ type: 'hello', title: P.title, total: state.pulls.length });
+      for (const p of state.pulls) conn.send(await pullPacket(p));
+      sendView(true, conn);
+    });
+    const drop = () => { P.conns = P.conns.filter((c) => c !== conn); updateLiveBar(); renderShare(); };
+    conn.on('close', drop); conn.on('error', drop);
+  });
+}
+async function broadcastPull(p) {
+  if (!P.host || !P.conns.length || p._sent) return;
+  p._sent = true;
+  const pkt = await pullPacket(p);
+  for (const c of P.conns) { try { c.send(pkt); } catch (e) { /* ignore */ } }
+}
+function viewState() {
+  const p = state.pulls[state.sel];
+  return p ? { type: 'view', start: p.startLocal, t: Math.round(state.t), playing: state.playing, speed: state.speed } : null;
+}
+function sendView(force, only) {
+  if (!P.host) return;
+  const v = viewState(); if (!v) return;
+  const key = `${v.start}|${v.playing}|${v.speed}|${Math.round(v.t / 1500)}`;
+  if (!force && key === P.lastView) return;
+  P.lastView = key;
+  for (const c of only ? [only] : P.conns) { try { c.send(v); } catch (e) { /* ignore */ } }
+}
+setInterval(() => sendView(false), 400);
+function updateLiveBar() {
+  const b = $('#roombar');
+  if (!P.id && !P.member) return updateRoomBar();
+  b.classList.add('on');
+  b.textContent = P.host
+    ? `ライブ共有中: ${P.title || ''} · 視聴中 ${P.conns.length}人 · このページを閉じると共有が終わります`
+    : `ライブ共有を視聴中: ${P.title || ''} · ${state.pulls.length} トライ${P.conn && P.conn.open ? '' : ' · 再接続中…'}`;
+}
+function renderLiveShare(el) {
+  if (P.host && P.id) {
+    el.innerHTML = `<div class="note">このURLを開いた人に、トライが直接届きます（サーバー不要）。新しいワイプも自動で全員に届き、再生位置もあなたの画面に合わせられます。</div>
+      <div class="row"><input type="text" id="roomUrl" readonly value="${esc(liveUrl())}"><button id="copyRoom">コピー</button></div>
+      <div class="note">視聴中 ${P.conns.length}人${P.anon ? ' · 名前を伏せて共有中' : ''}<br>※ このページ（またはアプリ）を閉じると共有は終わります。</div>
+      <div class="row"><button id="stopLive">ライブ共有を終了</button></div>`;
+    $('#copyRoom').onclick = () => copyText(liveUrl());
+    $('#stopLive').onclick = () => { try { P.peer.destroy(); } catch (e) { /* ignore */ } Object.assign(P, { peer: null, id: null, host: false, conns: [] }); $('#shareBtn').classList.remove('on'); $('#roombar').classList.remove('on'); renderShare(); };
+    return;
+  }
+  if (P.member) {
+    el.innerHTML = `<div class="note">ホストのライブ共有を視聴中です。</div>
+      <div class="row"><input type="text" id="roomUrl" readonly value="${esc(location.href)}"><button id="copyRoom">コピー</button></div>`;
+    $('#copyRoom').onclick = () => copyText(location.href);
+    return;
+  }
+  el.innerHTML = `<div class="note">ライブ共有のURLを固定メンバーに送ると、全員が同じリプレイを同時に見られます。
+      トライはあなたのブラウザから直接届くので、サーバーの準備は要りません。</div>
+    <div class="row"><input type="text" id="liveTitle" placeholder="名前（例：絶もう 8日目）" value="${esc(new Date().toLocaleDateString('ja-JP'))}"></div>
+    <label class="ck"><input type="checkbox" id="liveAnon"> 名前を伏せて共有（ジョブ＋番号で表示）</label>
+    <div class="row"><button id="mkLive">ライブ共有を始める</button></div>
+    ${API_BASE ? '<div class="row"><button id="useRoom">保存される共有ルームを使う（サーバー）</button></div>' : ''}
+    <div class="note">共有はこのページを開いている間だけ有効です。</div>`;
+  $('#mkLive').onclick = async () => { try { await startLiveHost($('#liveTitle').value.trim(), $('#liveAnon').checked); renderShare(); } catch (e) { toast(e.message); } };
+  if (API_BASE) $('#useRoom').onclick = () => { P.forceRoom = true; renderRoomShare(el); };
+}
+
+// member side
+async function openLiveFromHash() {
+  const m = /(?:^|[#&])live=([A-Za-z0-9_-]{6,64})/.exec(location.hash);
+  if (!m) return false;
+  P.member = true; P.id = m[1];
+  $('#drop').classList.add('hide');
+  $('#followWrap').hidden = false;
+  const live = $('#live'); live.textContent = 'ライブ視聴'; live.classList.add('on');
+  $('#status').textContent = 'ホストに接続中…';
+  try { await loadPeerJs(); } catch (e) { $('#status').textContent = e.message; return true; }
+  P.peer = new window.Peer(undefined, peerOpts());
+  P.peer.on('open', connectToHost);
+  P.peer.on('error', (e) => {
+    if (e.type === 'peer-unavailable') $('#status').textContent = 'ホストが見つかりません（ホストがページを閉じたか、URLが違います）。5秒ごとに再接続します';
+    scheduleReconnect();
+  });
+  return true;
+}
+function scheduleReconnect() { clearTimeout(P.retry); P.retry = setTimeout(() => { if (!P.conn || !P.conn.open) connectToHost(); }, 5000); }
+function connectToHost() {
+  const conn = P.peer.connect(P.id, { reliable: true, serialization: 'binary' });
+  P.conn = conn;
+  conn.on('open', () => { $('#status').textContent = 'ホストに接続しました'; updateLiveBar(); });
+  conn.on('data', onHostData);
+  conn.on('close', () => { $('#status').textContent = 'ホストとの接続が切れました（受け取ったトライはそのまま見られます）'; updateLiveBar(); scheduleReconnect(); });
+  conn.on('error', () => scheduleReconnect());
+}
+const seenStarts = new Set();
+let pendingView = null;
+async function onHostData(msg) {
+  if (!msg || !msg.type) return;
+  if (msg.type === 'hello') { P.title = msg.title || ''; updateLiveBar(); return; }
+  if (msg.type === 'pull') {
+    if (seenStarts.has(msg.start)) return;
+    seenStarts.add(msg.start);
+    const buf = msg.gz instanceof ArrayBuffer ? msg.gz : (msg.gz.buffer ? msg.gz.buffer.slice(msg.gz.byteOffset, msg.gz.byteOffset + msg.gz.byteLength) : msg.gz);
+    const p = JSON.parse(await gunzip(buf));
+    p.index = msg.index;
+    const wasAtLatest = state.sel === state.pulls.length - 1;
+    const first = state.pulls.length === 0;
+    state.pulls.push(p); state.pulls.sort((a, b) => a.index - b.index);
+    analyzeAll(); updateLiveBar();
+    $('#status').textContent = `${P.title || 'ライブ共有'} · ${state.pulls.length} トライ`;
+    if (first) selectPull(state.pulls.indexOf(p), false);
+    else if (!P.follow) {
+      toast(`新しいトライ #${p.index}: ${state.analyses[state.pulls.indexOf(p)].categoryLabel}`);
+      if (wasAtLatest) selectPull(state.pulls.indexOf(p), $('#autoplay').checked); else renderPullList();
+    } else renderPullList();
+    if (pendingView) { const v = pendingView; pendingView = null; applyView(v); }
+    return;
+  }
+  if (msg.type === 'view') applyView(msg);
+}
+function applyView(v) {
+  if (!P.member || !P.follow) return;
+  const i = state.pulls.findIndex((p) => p.startLocal === v.start);
+  if (i < 0) { pendingView = v; return; }
+  if (i !== state.sel) { selectPull(i, false); }
+  if (Math.abs(state.t - v.t) > 1200 || !v.playing) seek(v.t);
+  state.speed = v.speed || 1; $('#speed').value = String(state.speed);
+  if (state.playing !== v.playing) setPlaying(v.playing);
+}
+// a member who takes control locally stops following the host
+function unfollow() {
+  if (P.member && P.follow) { P.follow = false; $('#follow').checked = false; toast('ホストへの同期を解除しました（右上で再開できます）'); }
+}
+$('#follow').onchange = (e) => { P.follow = e.target.checked; if (P.follow) P.lastView = ''; };
+
 // ---------- pull list ----------
 function renderPullList() {
   const el = $('#pulls');
@@ -1369,7 +1537,7 @@ function renderPullList() {
       <span class="chip ${CAT_CLASS[a.category] || 'c-unknown'}">${esc(a.categoryLabel)}</span></div>
       <div class="hl">${esc(anonText(p, a.headline))}</div>
       <div class="note">${esc(a.lastBoss)}${a.lastMech ? ' / ' + esc(a.lastMech) : ''}</div>`;
-    d.onclick = () => selectPull(i, false);
+    d.onclick = () => { unfollow(); selectPull(i, false); };
     el.appendChild(d);
   });
 }
@@ -1401,7 +1569,7 @@ function renderVerdict() {
     失敗 ${counts.fail} · 注意 ${counts.warn} · 死亡 ${counts.death}</div>
     ${enrageBox(a)}
     ${chain ? `<h2 style="margin-top:10px">全滅までの流れ</h2>${chain}` : ''}`;
-  $('#verdict').querySelectorAll('.issue').forEach((d) => (d.onclick = () => seek(+d.dataset.t - 5000)));
+  $('#verdict').querySelectorAll('.issue').forEach((d) => (d.onclick = () => { unfollow(); seek(+d.dataset.t - 5000); }));
 }
 
 function enrageBox(a) {
@@ -1423,6 +1591,7 @@ function renderIssues() {
     '<div class="note">なし</div>';
   el.querySelectorAll('.issue').forEach((d) => (d.onclick = () => {
     const i = a.issues[+d.dataset.k];
+    unfollow();
     seek(i.t - 5000);
     if (i.death) { state.selDeath = i.death; renderRecap(); }
     if (i.who && i.who[0]) state.selPlayer = i.who[0];
@@ -1451,7 +1620,7 @@ function renderRecap() {
     ${d.vuln.length ? `<div class="tags">デバフ: ${d.vuln.map((m) => `<span class="vuln">${esc(m)}</span>`).join('')}</div>` : ''}
     <table style="margin-top:6px"><tr><th>時刻</th><th>直前の被弾</th><th class="num">ダメージ</th><th class="num">被弾前HP</th></tr>${rows}</table>
     <div style="margin-top:6px"><button id="toDeath">この死亡の5秒前へ</button></div>`;
-  $('#toDeath').onclick = () => { seek(d.t - 5000); state.selPlayer = d.id; setPlaying(true); };
+  $('#toDeath').onclick = () => { unfollow(); seek(d.t - 5000); state.selPlayer = d.id; setPlaying(true); };
 }
 
 document.querySelectorAll('#filters button').forEach((b) => (b.onclick = () => {
@@ -1471,13 +1640,14 @@ function setPlaying(on) {
   state.playing = on; $('#play').textContent = on ? '❚❚' : '▶';
   state.lastFrame = performance.now();
 }
-$('#play').onclick = () => setPlaying(!state.playing);
+$('#play').onclick = () => { unfollow(); setPlaying(!state.playing); };
 $('#speed').onchange = (e) => (state.speed = +e.target.value);
-$('#back10').onclick = () => seek(state.t - 10000);
-$('#toRoot').onclick = () => { const a = state.analyses[state.sel]; if (a && a.root) seek(a.root.t - 10000); };
+$('#back10').onclick = () => { unfollow(); seek(state.t - 10000); };
+$('#toRoot').onclick = () => { unfollow(); const a = state.analyses[state.sel]; if (a && a.root) seek(a.root.t - 10000); };
 $('#anon').onchange = (e) => { state.anon = e.target.checked; if (state.sel >= 0) { renderPullList(); renderVerdict(); renderIssues(); renderRecap(); } };
 document.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return;
+  if (['Space', 'ArrowLeft', 'ArrowRight'].includes(e.code)) unfollow();
   if (e.code === 'Space') { e.preventDefault(); setPlaying(!state.playing); }
   if (e.code === 'ArrowLeft') seek(state.t - (e.shiftKey ? 10000 : 2000));
   if (e.code === 'ArrowRight') seek(state.t + (e.shiftKey ? 10000 : 2000));
@@ -1827,6 +1997,7 @@ function drawTimeline() {
 }
 tl.addEventListener('mousedown', (e) => {
   const p = state.pulls[state.sel]; if (!p) return;
+  unfollow();
   const move = (ev) => {
     const r = tl.getBoundingClientRect();
     const t = (ev.clientX - r.left) / r.width * p.end;
@@ -1849,7 +2020,7 @@ const stage = $('#stage');
 document.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
 resize();
 window.__wipescope = state;
-openRoomFromHash();
+openLiveFromHash().then((isLive) => { if (!isLive) openRoomFromHash(); });
 window.addEventListener('hashchange', () => location.reload());
 })();
 </script>
