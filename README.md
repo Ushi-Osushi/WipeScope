@@ -43,7 +43,7 @@ FF14 の ACT（Advanced Combat Tracker）のログから、ワイプ（全滅）
    自分でトライや時刻を選ぶと同期が外れ、自由に見返せます（同じチェックで再開）
 
 - 共有は、ホストがページ（またはアプリ）を開いている間だけ有効です。受け取ったトライは、切断後もそのまま見られます。
-- 共有の設定で「名前を伏せて共有」を選ぶと、名前はジョブ＋番号で送られます。
+- 共有の設定で「名前を伏せて共有」を選ぶと、名前はジョブの頭文字＋番号（例：学1）で送られます。
 - 接続の仲介には PeerJS の公開サーバーを使います（トライのデータそのものは、ブラウザ同士で直接やり取りされます）。
   一部の回線（厳しいファイアウォールなど）ではつながらないことがあります。
 
@@ -117,7 +117,6 @@ python3 -m http.server 8765 -d docs                       # http://localhost:876
 ## クレジット
 - 失敗技・回避可能技・時間切れ技の分類: [cactbot](https://github.com/OverlayPlugin/cactbot)（Apache License 2.0）の oopsyraidsy / timeline データを参考
 - 範囲の形: [xivapi/ffxiv-datamining](https://github.com/xivapi/ffxiv-datamining) のゲームデータ
-- ジョブアイコン: 本ツール用のオリジナル図案（ゲーム公式のアイコンではありません）
 - ライブ共有: [PeerJS](https://peerjs.com)（MIT License、docs/vendor に同梱）
 - フォント: Cinzel / Noto Sans JP / Noto Serif JP（SIL Open Font License, Google Fonts）
 - FINAL FANTASY XIV © SQUARE ENIX CO., LTD. All Rights Reserved. 本ツールはスクウェア・エニックスとは関係のない非公式ツールです。公式の画像・アイコン・ロゴは使用していません。
