@@ -1,0 +1,17 @@
+name = "wipescope-api"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+# Comma-separated list of origins allowed to call the API.
+ALLOWED_ORIGINS = "https://ushi-osushi.github.io,http://localhost:8765"
+RETENTION_DAYS = "60"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "wipescope"
+# Replace with the id printed by: npx wrangler d1 create wipescope
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[triggers]
+crons = ["17 19 * * *"]

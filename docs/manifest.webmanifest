@@ -1,0 +1,15 @@
+{
+  "name": "WipeScope — ワイプ原因リプレイ",
+  "short_name": "WipeScope",
+  "description": "ACT のログからワイプの原因を自動で判定し、全員の動きをリプレイ表示するツール",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0f1115",
+  "theme_color": "#0f1115",
+  "lang": "ja",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

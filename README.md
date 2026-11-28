@@ -1,2 +1,97 @@
-# WipeScope
-FF14のワイプ原因リアルタイム表示
+# WipeScope — ワイプ原因リプレイ
+
+FF14 の ACT（Advanced Combat Tracker）のログから、ワイプ（全滅）の原因を自動で判定し、
+全員の立ち位置・被弾・範囲攻撃を上から見たアニメーションで再生するツールです。
+固定メンバーと **共有用URL** でリプレイを共有しながら攻略できます。
+
+判定するもの:
+- **ギミックミス**（避けるべき技に被弾、頭割り人数不足、1人で受ける技を複数人で受けた、二重被弾、壁ノックバック…）
+- **ヒール不足**（全体攻撃の直前に HP が減っていた）
+- **軽減不足**（HP 満タンでも耐えられなかった／普段より被ダメが多い）
+- **DPS 不足（時間切れ）**（技の名前ではなく、ダメージ量・全員への命中・毎回同じタイミングかなどの根拠から判定。ボスの残り HP と、あと何秒分の火力が足りなかったかも表示）
+
+> 判定データがあるコンテンツ: 絶もう一つの未来（Futures Rewritten Ultimate）
+> その他のコンテンツでも、リプレイと汎用の判定（死亡レポート・全体攻撃・時間切れ）は動きます。
+
+## 使い方
+
+### ログフォルダを監視する（おすすめ・Chrome / Edge）
+1. ページを開いて「フォルダを監視」を押す
+2. `%APPDATA%\Advanced Combat Tracker\FFXIVLogs` を選ぶ
+3. そのままプレイ。ワイプするたびにトライが積み上がり、原因の 10 秒前から自動で再生されます
+
+次回からは「前回のフォルダを監視」を押すだけで再開できます。
+アドレスバーの「インストール」から、アプリとして単独のウィンドウで使えます。
+
+### 固定メンバーと共有する
+1. ログを監視している人が「共有」→「共有ルームを作る」
+2. 表示された URL を固定メンバーに送る
+3. URL を開いた全員が同じリプレイを見られます。新しいワイプは数秒で全員の画面に追加されます
+4. 「今見ている場面のURLをコピー」で、特定のトライの特定の時刻を指して共有できます（「この 3:42 のところ見て」）
+
+「名前を伏せて共有」を選ぶと、名前はジョブ＋番号で保存されます。
+共有データは最後の更新から 60 日で自動削除されます。
+
+### ログファイルを開く
+`Network_*.log` をドラッグ＆ドロップ（または「ログを開く」）。過去のログの振り返りに。
+
+### OverlayPlugin のオーバーレイとして使う
+OverlayPlugin で新しいオーバーレイ（カスタム）を作り、URL にこのページの URL を入れると、
+ACT から直接ログを受け取ってワイプのたびに表示します。
+
+## プライバシー
+ログの解析はブラウザの中だけで行われます。サーバーに送られるのは「共有」を使ったときの解析済みトライのデータだけです。
+
+## 注意
+- ACT などの外部ツールの使用は、FF14 の利用規約では認められていません。自己責任で利用し、ゲーム内では言及しないでください。
+- 判定はログからの自動推定です。範囲攻撃の形はゲームデータからの推定で、実際と異なる場合があります。
+
+---
+
+## 公開・デプロイ手順
+
+### 1. 共有サーバー（Cloudflare Workers + D1、無料枠・クレジットカード不要）
+Node.js 18 以上が必要です。
+
+```
+cd worker
+npm install
+npx wrangler login                      # ブラウザで Cloudflare にログイン
+npx wrangler d1 create wipescope        # 表示された database_id を wrangler.toml に書く
+npm run db:init                         # テーブルを作成
+npm run deploy                          # https://wipescope-api.<あなたのサブドメイン>.workers.dev が表示される
+```
+
+`wrangler.toml` の `ALLOWED_ORIGINS` には、ページを公開する URL（例: `https://ushi-osushi.github.io`）を入れてください。
+
+### 2. ページ（GitHub Pages）
+1. `data/config.json` の `apiBase` に、上で表示された Worker の URL を書く
+2. `python3 tools/build.py` で `docs/index.html` を作り直す
+3. GitHub の Settings → Pages → Branch: `main` / フォルダ: `/docs` を選んで保存
+
+`https://<ユーザー名>.github.io/WipeScope/` で公開されます。
+
+## 開発
+
+```
+src/core.js          ログのパーサーと判定ロジック（ブラウザ / Node 共通）
+src/viewer.html      画面（ビルドで core.js・判定データ・API の URL を埋め込む）
+data/fru.json        コンテンツ別データ（範囲の形・失敗技・時間切れ技）
+data/config.json     共有サーバーの URL
+tools/build.py       docs/index.html を生成
+worker/              共有サーバー（Cloudflare Worker）
+test/analyze_log.js  Node でログを判定して結果を表示: node test/analyze_log.js Network_xxx.log
+```
+
+ローカルで通しの確認をするとき:
+```
+cd worker && npm run db:init:local && npm run dev          # http://localhost:8787
+python3 tools/build.py --api http://localhost:8787 --out docs/index.html
+python3 -m http.server 8765 -d docs                       # http://localhost:8765
+```
+
+## クレジット
+- 失敗技・回避可能技・時間切れ技の分類: [cactbot](https://github.com/OverlayPlugin/cactbot)（Apache License 2.0）の oopsyraidsy / timeline データを参考
+- 範囲の形: [xivapi/ffxiv-datamining](https://github.com/xivapi/ffxiv-datamining) のゲームデータ
+- フォント: Cinzel / Noto Sans JP / Noto Serif JP（SIL Open Font License, Google Fonts）
+- FINAL FANTASY XIV © SQUARE ENIX CO., LTD. All Rights Reserved. 本ツールはスクウェア・エニックスとは関係のない非公式ツールです。公式の画像・アイコン・ロゴは使用していません。

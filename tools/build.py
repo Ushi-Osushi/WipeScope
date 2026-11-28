@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+"""Build docs/index.html (GitHub Pages) from src/ and data/."""
+import json
+from pathlib import Path
+root = Path(__file__).resolve().parent.parent
+db = json.loads((root / 'data' / 'fru.json').read_text(encoding='utf-8'))
+for k in ('9D0B', '9D0C', '9D0D'):
+    if k in db['shapes']:
+        db['shapes'][k]['inner'] = 4
+db['arena'] = {'x': 100, 'y': 100, 'r': 20}
+html = (root / 'src' / 'viewer.html').read_text(encoding='utf-8')
+html = html.replace('/*CORE*/', (root / 'src' / 'core.js').read_text(encoding='utf-8'))
+html = html.replace('/*DB*/', json.dumps(db, ensure_ascii=False, separators=(',', ':')))
+import sys
+cfg = json.loads((root / 'data' / 'config.json').read_text(encoding='utf-8'))
+api = sys.argv[sys.argv.index('--api') + 1] if '--api' in sys.argv else cfg.get('apiBase', '')
+html = html.replace("/*API*/''", json.dumps(api))
+out = root / (sys.argv[sys.argv.index('--out') + 1] if '--out' in sys.argv else 'docs/index.html')
+out.write_text(html, encoding='utf-8')
+print(out, len(html), 'api=' + api)

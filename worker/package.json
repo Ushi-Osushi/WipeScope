@@ -1,0 +1,13 @@
+{
+  "name": "wipescope-api",
+  "private": true,
+  "scripts": {
+    "dev": "wrangler dev --local --port 8787",
+    "db:init:local": "wrangler d1 execute wipescope --local --file=schema.sql",
+    "db:init": "wrangler d1 execute wipescope --remote --file=schema.sql",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^3.114.0"
+  }
+}

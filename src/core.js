@@ -1,0 +1,659 @@
+/* WipeScope core: ACT network log parser + wipe analyzer.
+ * Works in browser and Node. No dependencies.
+ */
+(function (root) {
+  'use strict';
+
+  const JOBS = {
+    0x13: 'PLD', 0x14: 'MNK', 0x15: 'WAR', 0x16: 'DRG', 0x17: 'BRD', 0x18: 'WHM', 0x19: 'BLM',
+    0x1B: 'SMN', 0x1C: 'SCH', 0x1D: 'ROG', 0x1E: 'NIN', 0x1F: 'MCH', 0x20: 'DRK', 0x21: 'AST',
+    0x22: 'SAM', 0x23: 'RDM', 0x25: 'GNB', 0x26: 'DNC', 0x27: 'RPR', 0x28: 'SGE', 0x29: 'VPR', 0x2A: 'PCT',
+  };
+  const ROLE = {};
+  ['PLD', 'WAR', 'DRK', 'GNB'].forEach((j) => (ROLE[j] = 'tank'));
+  ['WHM', 'SCH', 'AST', 'SGE'].forEach((j) => (ROLE[j] = 'healer'));
+
+  // Mitigation / shield statuses (JP client). Partial; extend as needed.
+  const MITIGATION = new Set([
+    '野戦治療の陣：効果', '鼓舞', 'セラフィックヴェール', '怒濤の計', 'ニュートラルセクト', '運命の輪',
+    'コラプシブル', 'マクロコスモス', 'テンパランス：効果', 'アクアヴェール', 'ケーラコレ', 'ホーリズム',
+    'パンハイマ', 'エウクラシア・プログノシス', '守りのサンバ', 'トルバドゥール', 'タクティシャン',
+    'マジックバリア', 'ダークミッショナリー', 'ハート・オブ・ライト', 'シェイクオフ', 'ディヴァインヴェール',
+    'パッセージ・オブ・アームズ：効果', 'ニュートラルセクト［バリア］', 'セラフィズム：効果', 'ゾーエ',
+    'エクザルテーション', '星天交差', 'ディヴァインベニゾン', 'ディヴァインカレス', 'インターベンション',
+    'ハイマ', 'タウロコレ', 'クラーシス', 'エウクラシア・ディアグノシス',
+    'リプライザル', 'アドル', '牽制', 'ディスマントル',
+    'ランパート', 'センチネル', 'ガーディアン', 'ホーリーシェルトロン', 'ブルワーク', 'ヴェンジェンス',
+    'ダムネーション', '原初の血気', '原初の猛り', 'ブラッドウィップ', 'スリル・オブ・バトル', 'ホルムギャング',
+    'シャドウウォール', 'シャドウヴィジル', 'ダークマインド', 'ブラックナイト', 'オブレーション',
+    'リビングデッド', 'ウォークオブデッド', 'カモフラージュ', 'ネビュラ', 'グレートネビュラ',
+    'ハート・オブ・ストーン', 'ハート・オブ・コランダム', 'ボーライド', 'インビンシブル', 'アームズレングス',
+    'シャドウヴィジル［被］', 'ブラッドウェポン',
+  ]);
+  const ENEMY_SIDE_MIT = new Set(['リプライザル', 'アドル', '牽制', 'ディスマントル']);
+
+  const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
+  const int = (v) => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : null; };
+  const hex = (v) => { const n = parseInt(v, 16); return Number.isFinite(n) ? n : null; };
+  const isPlayerId = (id) => !!id && id[0] === '1';
+  const isNpcId = (id) => !!id && id[0] === '4';
+
+  function parseTime(s) {
+    // 2026-11-28T22:01:00.2630000+09:00 -> ms
+    const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)\.(\d{3})\d*([+-]\d\d):(\d\d)$/.exec(s);
+    if (!m) return null;
+    const off = (parseInt(m[8], 10) * 60 + Math.sign(parseInt(m[8], 10) || 1) * parseInt(m[9], 10)) * 60000;
+    return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6], +m[7]) - off;
+  }
+
+  function decodeDamage(h) {
+    const v = parseInt(h || '0', 16) >>> 0;
+    const b0 = (v >>> 24) & 0xff, b1 = (v >>> 16) & 0xff, b2 = (v >>> 8) & 0xff, b3 = v & 0xff;
+    if (b2 & 0x40) return (b3 << 16) | (b0 << 8) | b1;
+    return v >>> 16;
+  }
+
+  class Parser {
+    constructor(opts) {
+      this.opts = opts || {};
+      this.onPull = this.opts.onPull || (() => {});
+      this.names = {}; this.jobs = {}; this.pets = new Set();
+      this.party = []; this.zone = null; this.zoneId = null;
+      this.cur = null; this.armed = false; this.pulls = [];
+    }
+    rel(t) { return t - this.cur.t0; }
+    newPull(t, raw) {
+      this.cur = {
+        waymarks: Object.assign({}, this.waymarks || {}), t0: t, startLocal: raw ? raw.slice(0, 19).replace('T', ' ') : '', zone: this.zone, party: this.party.slice(), pos: {}, events: [], deaths: [], casts: [],
+        status: [], marks: [], tethers: [], enemies: {}, end: null, endReason: null, index: this.pulls.length + 1,
+      };
+    }
+    addPos(id, t, x, y, h, hp, mhp, sh) {
+      const c = this.cur;
+      if (!c || x === null || y === null) return;
+      const r = t - c.t0;
+      let a = c.pos[id];
+      if (!a) a = c.pos[id] = [];
+      const last = a[a.length - 1];
+      if (last && r - last[0] < 100) {
+        last[1] = x; last[2] = y;
+        if (h !== null && h !== undefined) last[3] = h;
+        if (hp !== null && hp !== undefined) last[4] = hp;
+        if (mhp) last[5] = mhp;
+        if (sh !== null && sh !== undefined) last[6] = sh;
+        return;
+      }
+      const p = last || [0, 0, 0, 0, null, null, 0];
+      a.push([r, x, y, h ?? p[3], hp ?? p[4], mhp || p[5], sh ?? p[6]]);
+    }
+    finish(t, reason) {
+      const c = this.cur;
+      if (!c) return;
+      c.end = t - c.t0; c.endReason = reason;
+      c.startTime = new Date(c.t0).toISOString();
+      for (const id of c.party) { c.names = c.names || {}; }
+      c.names = {}; c.jobs = {};
+      const keep = new Set(c.party);
+      for (const [id, e] of Object.entries(c.enemies)) if ((e.maxhp || 0) > 1000) keep.add(id);
+      for (const id of Object.keys(c.pos)) { if (!keep.has(id)) delete c.pos[id]; }
+      for (const id of [...c.party, ...Object.keys(c.enemies)]) c.names[id] = this.names[id] || id;
+      for (const id of c.party) c.jobs[id] = this.jobs[id] || '?';
+      this.pulls.push(c);
+      this.cur = null; this.armed = false;
+      this.onPull(c);
+    }
+    feed(line) {
+      const p = line.split('|');
+      const typ = p[0];
+      if (typ === '00' || typ.length > 2 && typ[0] === '2' && typ !== '257' && typ !== '261') return;
+      const t = parseTime(p[1]);
+      if (t === null) return;
+      const c = this.cur;
+      switch (typ) {
+        case '01':
+          this.zone = p[3]; this.zoneId = p[2]; this.armed = true;
+          if (c) this.finish(t, 'zone');
+          return;
+        case '11': {
+          const n = int(p[2]);
+          if (n && n > 0) this.party = p.slice(3, 3 + n);
+          return;
+        }
+        case '02': return;
+        case '28': {
+          // 28|time|Add/Delete|marker|id|name|x|y|z
+          this.waymarks = this.waymarks || {};
+          if (p[2] === 'Delete') delete this.waymarks[p[3]];
+          else this.waymarks[p[3]] = { x: num(p[6]), y: num(p[7]) };
+          if (this.cur) this.cur.waymarks = Object.assign({}, this.waymarks);
+          return;
+        }
+        case '03': {
+          const id = p[2];
+          this.names[id] = p[3];
+          if (isPlayerId(id)) this.jobs[id] = JOBS[hex(p[4])] || p[4];
+          else if (isPlayerId(p[6])) this.pets.add(id);
+          else if (c && isNpcId(id)) {
+            const mhp = int(p[12]);
+            c.enemies[id] = { name: p[3], maxhp: mhp, added: t - c.t0 };
+            this.addPos(id, t, num(p[17]), num(p[18]), num(p[20]), int(p[11]), mhp);
+          }
+          return;
+        }
+        case '04':
+          if (c && c.enemies[p[2]]) c.enemies[p[2]].removed = t - c.t0;
+          return;
+        case '33': {
+          const cmd = p[3];
+          if (cmd === '40000001' || cmd === '40000006') { if (c) this.finish(t, 'reset'); this.armed = true; }
+          else if (cmd === '40000005' && c) this.finish(t, 'wipe');
+          else if ((cmd === '40000003' || cmd === '40000002') && c) this.finish(t, 'clear');
+          return;
+        }
+      }
+      if ((typ === '21' || typ === '22') && !this.cur && this.armed) {
+        const s = p[2], tg = p[6];
+        const pset = this.party;
+        if ((pset.includes(s) && isNpcId(tg) && !this.pets.has(tg)) || (isNpcId(s) && !this.pets.has(s) && pset.includes(tg))) {
+          this.newPull(t, p[1]);
+        }
+      }
+      const cur = this.cur;
+      if (!cur) return;
+      const party = cur.party;
+      switch (typ) {
+        case '21': case '22': {
+          const sid = p[2], tid = p[6];
+          if (!this.names[sid]) this.names[sid] = p[3];
+          if (p[7] && !this.names[tid]) this.names[tid] = p[7];
+          const thp = int(p[24]), tmhp = int(p[25]);
+          this.addPos(tid, t, num(p[30]), num(p[31]), num(p[33]), thp, tmhp);
+          this.addPos(sid, t, num(p[40]), num(p[41]), num(p[43]), int(p[34]), int(p[35]));
+          if (!isNpcId(sid) || this.pets.has(sid)) return;
+          if (!cur.enemies[sid]) cur.enemies[sid] = { name: p[3], maxhp: int(p[35]) };
+          const targetless = tid === 'E0000000' || tid === '';
+          if (!targetless && !party.includes(tid)) return;
+          let dmg = 0, kind = null;
+          for (let k = 8; k < 24; k += 2) {
+            const fl = p[k];
+            if (!fl || fl === '0') continue;
+            const low = parseInt(fl, 16) & 0xff;
+            if (low === 0x03 || low === 0x05 || low === 0x06) { dmg += decodeDamage(p[k + 1]); kind = 'dmg'; }
+            else if (low === 0x01 && !kind) kind = 'miss';
+          }
+          cur.events.push({
+            t: t - cur.t0, src: sid, id: p[4], name: p[5], tgt: targetless ? null : tid, dmg, kind,
+            hp: thp, mhp: tmhp, seq: p[44] || '', idx: int(p[45]), n: int(p[46]),
+            sx: num(p[40]), sy: num(p[41]), sh: num(p[43]), tx: num(p[30]), ty: num(p[31]),
+          });
+          return;
+        }
+        case '37': case '38':
+          this.addPos(p[2], t, num(p[11]), num(p[12]), num(p[14]), int(p[5]), int(p[6]), int(p[9]));
+          return;
+        case '39':
+          this.addPos(p[2], t, num(p[10]), num(p[11]), num(p[13]), int(p[4]), int(p[5]));
+          return;
+        case '20':
+          this.addPos(p[2], t, num(p[9]), num(p[10]), num(p[12]));
+          if (isNpcId(p[2]) && !this.pets.has(p[2])) {
+            cur.casts.push({ t: t - cur.t0, src: p[2], srcName: p[3], id: p[4], name: p[5], dur: num(p[8]),
+              tgt: p[6], x: num(p[9]), y: num(p[10]), h: num(p[12]) });
+          }
+          return;
+        case '25':
+          if (party.includes(p[2])) cur.deaths.push({ t: t - cur.t0, id: p[2], by: p[4], byName: p[5] });
+          return;
+        case '26': case '30': {
+          const name = p[3], src = p[5], tgt = p[7];
+          const fromEnemy = isNpcId(src) && !this.pets.has(src);
+          const keep = (party.includes(tgt) && (fromEnemy || MITIGATION.has(name))) ||
+            (isNpcId(tgt) && ENEMY_SIDE_MIT.has(name));
+          if (keep) {
+            cur.status.push({ t: t - cur.t0, on: typ === '26', sid: p[2], name, dur: num(p[4]), src, tgt,
+              cnt: p[9], enemy: fromEnemy });
+          }
+          return;
+        }
+        case '27':
+          cur.marks.push({ t: t - cur.t0, tgt: p[2], id: p[6] });
+          return;
+        case '261': {
+          // OverlayPlugin CombatantMemory: 261|time|Add/Change/Remove|id|key|value|...
+          if (p[2] === 'Remove') return;
+          const id = p[3];
+          let x = null, y = null, h = null, hp = null, mhp = null;
+          for (let k = 4; k + 1 < p.length; k += 2) {
+            const key = p[k], v = p[k + 1];
+            if (key === 'PosX') x = num(v); else if (key === 'PosY') y = num(v);
+            else if (key === 'Heading') h = num(v); else if (key === 'CurrentHP') hp = int(v);
+            else if (key === 'MaxHP') mhp = int(v);
+          }
+          if (x === null || y === null) {
+            const last = (cur.pos[id] || [])[(cur.pos[id] || []).length - 1];
+            if (!last) return;
+            if (x === null) x = last[1];
+            if (y === null) y = last[2];
+          }
+          if (party.includes(id) || cur.enemies[id]) this.addPos(id, t, x, y, h, hp, mhp);
+          return;
+        }
+        case '35':
+          cur.tethers.push({ t: t - cur.t0, a: p[2], b: p[4], id: p[8] });
+          return;
+      }
+    }
+  }
+
+  // ---------- Analysis ----------
+  const FAIL_EXTRA = {
+    '9D18': { cat: 'damageFail', label: '過剰光（光の暴走でスタック超過）' },
+  };
+
+  function fmt(ms) {
+    const s = Math.max(0, ms) / 1000;
+    const m = Math.floor(s / 60);
+    return m + ':' + (s - m * 60).toFixed(1).padStart(4, '0');
+  }
+
+  function groupHits(events) {
+    // group by ability id + sequence (AoE that hit several people share a sequence)
+    const groups = [];
+    const byKey = new Map();
+    for (const e of events) {
+      const key = e.id + '|' + (e.seq || e.t);
+      let g = byKey.get(key);
+      if (!g || e.t - g.t > 300) {
+        g = { t: e.t, id: e.id, name: e.name, src: e.src, seq: e.seq, hits: [], sx: e.sx, sy: e.sy, sh: e.sh };
+        byKey.set(key, g); groups.push(g);
+      }
+      if (e.tgt && !g.hits.some((h) => h.tgt === e.tgt)) g.hits.push(e);
+      else if (e.tgt) { const h = g.hits.find((x) => x.tgt === e.tgt); h.dmg += e.dmg; }
+    }
+    return groups;
+  }
+
+  function statusAt(pull, tgt, t) {
+    // active statuses on tgt at time t (from 26/30 pairs)
+    const active = new Map();
+    for (const s of pull.status) {
+      if (s.t > t) break;
+      if (s.tgt !== tgt) continue;
+      const k = s.sid + '|' + s.src;
+      if (s.on) active.set(k, s);
+      else active.delete(k);
+    }
+    const out = [];
+    for (const s of active.values()) {
+      if (s.dur && s.dur < 9000 && s.t + s.dur * 1000 < t) continue;
+      out.push(s);
+    }
+    return out;
+  }
+
+  function sampleAt(arr, t) {
+    if (!arr || !arr.length) return null;
+    let lo = 0, hi = arr.length - 1;
+    if (t <= arr[0][0]) return arr[0];
+    if (t >= arr[hi][0]) return arr[hi];
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (arr[m][0] <= t) lo = m; else hi = m; }
+    return arr[lo];
+  }
+
+  // first time each enemy name acts (cast or ability) = start of that boss's phase
+  function phaseStarts(pull) {
+    const out = {};
+    const see = (name, t) => { if (name && (out[name] === undefined || t < out[name])) out[name] = t; };
+    for (const c of pull.casts) see(c.srcName, c.t);
+    for (const e of pull.events) see((pull.names && pull.names[e.src]) || (pull.enemies[e.src] || {}).name, e.t);
+    return out;
+  }
+  function bossAt(pull, name, t) {
+    // the "real" (high HP) enemy with this name that has an HP sample before t
+    let best = null;
+    for (const [id, e] of Object.entries(pull.enemies)) {
+      if (e.name !== name || (e.maxhp || 0) <= 1e6 || !pull.pos[id]) continue;
+      const a = pull.pos[id];
+      let s = null;
+      for (let i = a.length - 1; i >= 0; i--) if (a[i][0] <= t) { s = a[i]; break; }
+      if (s && s[4] !== null && (!best || s[0] > best.s[0])) best = { id, s };
+    }
+    return best ? { id: best.id, hp: best.s[4], mhp: best.s[5] || pull.enemies[best.id].maxhp } : null;
+  }
+  // groups where (nearly) every hit is a one-shot: candidates for "wipe by one ability"
+  function wipeCandidates(pull) {
+    const out = [];
+    for (const g of groupHits(pull.events)) {
+      const dmg = g.hits.filter((h) => h.dmg > 0);
+      if (dmg.length < 2) continue;
+      const leth = dmg.filter((h) => h.hp !== null && h.dmg >= h.hp);
+      if (leth.length / dmg.length >= 0.8) out.push({ g, dmg, leth });
+    }
+    return out;
+  }
+
+  function analyze(pull, db, stats) {
+    db = db || {};
+    const oopsy = Object.assign({}, db.oopsy || {}, FAIL_EXTRA);
+    const shapes = db.shapes || {};
+    const names = pull.names, jobs = pull.jobs;
+    const nm = (id) => (names[id] || id || '?');
+    const role = (id) => ROLE[jobs[id]] || 'dps';
+    const groups = groupHits(pull.events);
+    const issues = [];
+    const lastCastBefore = (t) => {
+      let best = null;
+      for (const c of pull.casts) { if (c.t > t) break; if (!/^攻撃$|^attack$/.test(c.name)) best = c; }
+      return best;
+    };
+    const phaseAt = (t) => {
+      const c = lastCastBefore(t);
+      return c ? c.srcName : '';
+    };
+    const add = (o) => { o.mech = (lastCastBefore(o.t) || {}).name || ''; o.boss = phaseAt(o.t); issues.push(o); };
+
+    for (const g of groups) {
+      const o = oopsy[g.id];
+      const dmgHits = g.hits.filter((h) => h.dmg > 0 || h.kind === 'dmg');
+      if (!o) continue;
+      if (o.cat === 'damageFail' && dmgHits.length) {
+        add({ t: g.t, sev: 'fail', type: 'gimmick', ability: g.name, id: g.id, who: dmgHits.map((h) => h.tgt),
+          text: `${g.name} が発動（失敗判定）: ${dmgHits.length}人に被弾` });
+      } else if (o.cat === 'damageWarn') {
+        for (const h of dmgHits) add({ t: g.t, sev: 'warn', type: 'gimmick', ability: g.name, id: g.id, who: [h.tgt],
+          text: `${nm(h.tgt)} が回避可能な ${g.name} に被弾` });
+      } else if ((o.cat === 'shareWarn' || o.cat === 'shareFail') && dmgHits.length > 1) {
+        add({ t: g.t, sev: o.cat === 'shareFail' ? 'fail' : 'warn', type: 'gimmick', ability: g.name, id: g.id,
+          who: dmgHits.map((h) => h.tgt), text: `${g.name} を${dmgHits.length}人で受けた（1人で受ける技）` });
+      } else if (o.cat === 'soloWarn' || o.cat === 'soloFail') {
+        if (dmgHits.length === 1) add({ t: g.t, sev: 'warn', type: 'gimmick', ability: g.name, id: g.id, who: [dmgHits[0].tgt],
+          text: `${g.name} を${nm(dmgHits[0].tgt)}が1人で受けた（頭割り）` });
+      } else if (o.cat === 'stack') {
+        const n = dmgHits.length;
+        if (n > 0 && n < o.need) add({ t: g.t, sev: 'fail', type: 'gimmick', ability: g.name, id: g.id,
+          who: dmgHits.map((h) => h.tgt), text: `${g.name} の頭割り人数不足（${n}/${o.need}人）` });
+      }
+    }
+    const gainCats = {};
+    for (const [k, v] of Object.entries(oopsy)) if (v.cat && v.cat.startsWith('gainsEffect')) gainCats[k] = v;
+    for (const s of pull.status) {
+      if (!s.on || !s.enemy) continue;
+      const o = gainCats[s.sid];
+      if (o) add({ t: s.t, sev: o.cat === 'gainsEffectFail' ? 'fail' : 'warn', type: 'gimmick', ability: s.name,
+        who: [s.tgt], text: `${nm(s.tgt)} に ${s.name} が付与` });
+      if (s.sid === '8D1' && s.cnt === '05') add({ t: s.t, sev: 'fail', type: 'gimmick', ability: s.name,
+        who: [s.tgt], text: `${nm(s.tgt)} の ${s.name} が5スタック` });
+    }
+
+    // ---- enrage assessment (signals, not names) ----
+    const pstarts = phaseStarts(pull);
+    const knownEnrage = db.enrage || {};
+    const deadBefore = (t) => new Set(pull.deaths.filter((d) => d.t < t - 500).map((d) => d.id));
+    const failBefore = (t) => issues.find((i) => i.sev === 'fail' && i.t <= t && i.t >= t - 15000);
+    function assessEnrage(g) {
+      const dmg = g.hits.filter((h) => h.dmg > 0);
+      const ev = [];
+      let score = 0;
+      const srcName = (pull.enemies[g.src] || {}).name || nm(g.src);
+      const castBefore = pull.casts.filter((c) => c.t <= g.t && c.t >= g.t - 20000).map((c) => c.id);
+      if (knownEnrage[g.id] || castBefore.some((id) => knownEnrage[id] && pull.casts.find((c) => c.id === id && c.srcName === srcName))) {
+        score += 3; ev.push('cactbot のタイムラインで時間切れ技として登録');
+      }
+      const cap = dmg.filter((h) => h.dmg >= 8500000 && h.dmg <= 9999999).length;
+      if (dmg.length && cap / dmg.length >= 0.8) { score += 2; ev.push(`被弾した${dmg.length}人全員に約9,999,999（全滅技のダメージ上限）`); }
+      const alive = pull.party.filter((id) => { const sm = sampleAt(pull.pos[id], g.t - 300); return sm && sm[4] > 0; }).length;
+      const hitIds = new Set(dmg.map((h) => h.tgt));
+      if (alive && dmg.length >= alive) { score += 1; ev.push(`その時点で生存していた${alive}人全員に命中`); }
+      const ps = pstarts[srcName] !== undefined ? pstarts[srcName] : 0;
+      const phaseT = g.t - ps;
+      const tm = stats && stats.__wipeTimes ? (stats.__wipeTimes[g.id] || []) : [];
+      const same = tm.filter((x) => x.pull !== pull.index && Math.abs(x.phaseT - phaseT) < 2500);
+      if (same.length >= 1) { score += 2; ev.push(`他の${same.length}トライでも同じ技が、フェーズ開始 ${fmt(phaseT)} 後に発動（固定タイマー）`); }
+      const fail = failBefore(g.t);
+      const isFailAbility = oopsy[g.id] && /Fail/.test(oopsy[g.id].cat);
+      const boss = bossAt(pull, srcName, g.t);
+      const bossAlive = !boss || boss.hp > 0;
+      let verdict = 'no';
+      if (isFailAbility) verdict = 'fail';
+      else if (fail && score < 5) verdict = 'fail';
+      else if (!bossAlive) verdict = 'no';
+      else if (score >= 3) verdict = 'enrage';
+      const res = { verdict, score, evidence: ev, phaseT, srcName, boss: null, shortSec: null, failBy: fail || null };
+      if (boss && boss.mhp) {
+        const done = boss.mhp - boss.hp;
+        const dps = phaseT > 5000 ? done / (phaseT / 1000) : 0;
+        res.boss = { name: srcName, hp: boss.hp, mhp: boss.mhp, pct: boss.hp / boss.mhp * 100 };
+        if (dps > 0) res.shortSec = boss.hp / dps;
+      }
+      if (verdict === 'fail' && fail) res.evidence.unshift(`直前（${fmt(fail.t)}）に失敗判定: ${fail.text}`);
+      if (isFailAbility) res.evidence.unshift('失敗時にだけ発動する技');
+      if (!bossAlive) res.evidence.unshift('この時点でボスのHPは0（倒した直後の攻撃で、ダメージは入っていない）');
+      return res;
+    }
+    const enrageCache = new Map();
+    const enrageOf = (g) => { if (!enrageCache.has(g)) enrageCache.set(g, assessEnrage(g)); return enrageCache.get(g); };
+
+    // ---- deaths ----
+    const hpAfter = (id, t0, t1) => {
+      const a = pull.pos[id] || [];
+      return a.filter((x) => x[0] > t0 && x[0] <= t1);
+    };
+    // a hit is "confirmed lethal" only if the target really dropped to 0 afterwards
+    const confirmedLethal = (h, t) => {
+      if (!(h.dmg > 0 && h.hp !== null && h.dmg >= h.hp)) return false;
+      const after = hpAfter(h.tgt, t + 400, t + 3500);
+      if (after.some((x) => x[4] > 0)) return false;
+      return true;
+    };
+    const deaths = [];
+    for (const d of pull.deaths) {
+      // the 25 line can lag ~2s behind; use the first HP=0 sample if earlier
+      const zero = hpAfter(d.id, d.t - 3500, d.t).find((x) => x[4] === 0);
+      deaths.push(Object.assign({}, d, { t: zero ? zero[0] : d.t, logT: d.t }));
+    }
+    const lethalGroups = [];
+    for (const g of groups) {
+      const lethal = g.hits.filter((h) => confirmedLethal(h, g.t));
+      if (!lethal.length) continue;
+      lethalGroups.push({ g, lethal });
+      for (const h of lethal) {
+        const already = deaths.some((d) => d.id === h.tgt && Math.abs(d.t - g.t) < 4000);
+        if (!already && g.t > pull.end - 20000) deaths.push({ t: g.t + 1, id: h.tgt, by: g.src, byName: nm(g.src), synthetic: true });
+      }
+    }
+    deaths.sort((a, b) => a.t - b.t);
+
+    const evByTgt = {};
+    for (const e of pull.events) if (e.tgt) (evByTgt[e.tgt] = evByTgt[e.tgt] || []).push(e);
+    const ARENA = db.arena || { x: 100, y: 100, r: 20 };
+    const deathReports = [];
+    for (const d of deaths) {
+      const evs = (evByTgt[d.id] || []).filter((e) => e.t <= d.t + 80 && e.t >= d.t - 12000);
+      const dmgEvs = evs.filter((e) => e.dmg > 0);
+      const blowEv = dmgEvs.length && dmgEvs[dmgEvs.length - 1].t >= d.t - 2500 ? dmgEvs[dmgEvs.length - 1] : null;
+      const g = blowEv ? groups.find((x) => x.id === blowEv.id && x.hits.includes(blowEv)) : null;
+      const pos = pull.pos[d.id];
+      const tRef = blowEv ? blowEv.t : d.t;
+      const smp = sampleAt(pos, tRef - 1);
+      const mhp = (blowEv && blowEv.mhp) || (smp && smp[5]) || 0;
+      const hpBefore = blowEv ? blowEv.hp : (smp ? smp[4] : null);
+      const shieldPct = smp ? smp[6] || 0 : 0;
+      const st = statusAt(pull, d.id, tRef);
+      const mits = [...new Set(st.filter((s) => MITIGATION.has(s.name)).map((s) => s.name))];
+      const enemyMits = [];
+      for (const eid of Object.keys(pull.enemies)) {
+        for (const s of statusAt(pull, eid, tRef)) if (ENEMY_SIDE_MIT.has(s.name)) enemyMits.push(s.name);
+      }
+      const vuln = st.filter((s) => s.enemy && /被.*ダメージ(増加|上昇)/.test(s.name));
+      const kb = [...evs].reverse().find((e) => e.t >= d.t - 4000 && oopsy[e.id] && oopsy[e.id].cat === 'knockback');
+      const lastPos = sampleAt(pos, d.t);
+      const distC = lastPos ? Math.hypot(lastPos[1] - ARENA.x, lastPos[2] - ARENA.y) : 0;
+      let cls = 'unknown', reason = '';
+      const o = blowEv ? (oopsy[blowEv.id] || null) : null;
+      const n = g ? g.hits.filter((h) => h.dmg > 0).length : 0;
+      const shp = blowEv ? shapes[blowEv.id] : null;
+      const raidwide = shp && shp.ct === 2 && shp.r >= 30;
+      const multiNormal = stats && blowEv && stats[blowEv.id] && stats[blowEv.id].multi >= 0.5;
+      const sameTwice = blowEv && !multiNormal ? dmgEvs.filter((e) => e.id === blowEv.id && e.t >= blowEv.t - 3000).length >= 2 : false;
+      const isFail = o && o.cat === 'damageFail';
+      const st2 = stats && blowEv ? stats[blowEv.id] : null;
+      if (!blowEv && kb) {
+        cls = 'gimmick'; reason = distC >= ARENA.r - 1.5 ? `${kb.name} のノックバックで壁（場外）に飛ばされて死亡` : `${kb.name} のノックバック後に死亡`;
+      } else if (!blowEv) {
+        cls = 'gimmick'; reason = distC >= ARENA.r - 1.5 ? '場外（壁）に触れて死亡' : '直前の被ダメージなし（即死デバフ・ギミック処理失敗の疑い）';
+      } else if (isFail) {
+        cls = 'gimmick'; reason = `失敗判定の ${blowEv.name} で死亡`;
+      } else if (g && g.hits.filter((h) => h.dmg > 0).length >= 2 && enrageOf(g).verdict === 'enrage') {
+        cls = 'enrage'; reason = `${blowEv.name}（${blowEv.dmg.toLocaleString()}）＝時間切れ`;
+      } else if (g && g.hits.filter((h) => h.dmg > 0).length >= 2 && enrageOf(g).verdict === 'fail' && blowEv.dmg >= (mhp || 1) * 1.5) {
+        cls = 'gimmick'; reason = `${blowEv.name} で全滅（失敗による全滅技）`;
+      } else if (o && o.cat === 'damageWarn') {
+        cls = 'gimmick'; reason = `避けるべき ${blowEv.name} に当たって死亡`;
+      } else if (o && o.cat === 'stack' && n < o.need) {
+        cls = 'gimmick'; reason = `${blowEv.name} の頭割り人数不足（${n}/${o.need}人）`;
+      } else if (o && (o.cat === 'shareWarn' || o.cat === 'shareFail') && n > 1) {
+        cls = 'gimmick'; reason = `1人で受ける ${blowEv.name} を${n}人で受けた`;
+      } else if (o && (o.cat === 'soloWarn') && n === 1) {
+        cls = 'gimmick'; reason = `頭割りの ${blowEv.name} を1人で受けた`;
+      } else if (sameTwice) {
+        cls = 'gimmick'; reason = `${blowEv.name} を短時間に2回受けた（二重被弾）`;
+      } else if (mhp && blowEv.dmg >= mhp * 1.5) {
+        cls = 'gimmick'; reason = `${blowEv.name} で最大HPの${(blowEv.dmg / mhp).toFixed(1)}倍のダメージ（軽減では耐えられない＝処理ミス・位置ミスの疑い）`;
+      } else if (n >= 5 || raidwide) {
+        const ratio = mhp ? hpBefore / mhp : 1;
+        if (ratio < 0.8) {
+          cls = 'heal'; reason = `全体攻撃 ${blowEv.name} の直前にHPが ${(ratio * 100).toFixed(0)}% しかなかった`;
+        } else {
+          cls = 'mit'; reason = `HP ${(ratio * 100).toFixed(0)}% から全体攻撃 ${blowEv.name}（${blowEv.dmg.toLocaleString()}）で死亡。かかっていた軽減 ${mits.length + new Set(enemyMits).size}個`;
+          if (st2 && st2.median && st2.count >= 4) reason += `（この技の普段の被ダメ中央値 ${Math.round(st2.median).toLocaleString()} → 今回 ${blowEv.dmg >= st2.median ? '+' : ''}${Math.round((blowEv.dmg / st2.median - 1) * 100)}%）`;
+        }
+      } else if (role(d.id) === 'tank' && n === 1 && (!st2 || st2.tankRatio >= 0.8)) {
+        cls = 'mit'; reason = `タンク単体攻撃 ${blowEv.name}（${blowEv.dmg.toLocaleString()}）を軽減 ${mits.length}個で受けて死亡`;
+      } else {
+        const ratio = mhp ? hpBefore / mhp : 1;
+        if (mhp && blowEv.dmg > mhp * 1.05) { cls = 'gimmick'; reason = `${blowEv.name} で最大HPを超えるダメージ（担当外・位置ミスの疑い, ${n}人被弾）`; }
+        else if (st2 && st2.nMedian >= 2 && n < st2.nMedian) { cls = 'gimmick'; reason = `${blowEv.name} を受けた人数が普段より少ない（普段 ${st2.nMedian}人 → 今回 ${n}人、頭割り不足の疑い）`; }
+        else if (st2 && st2.median && st2.count >= 4 && blowEv.dmg > st2.median * 1.3) { cls = 'mit'; reason = `${blowEv.name} の被ダメが普段（中央値 ${Math.round(st2.median).toLocaleString()}）より ${Math.round((blowEv.dmg / st2.median - 1) * 100)}% 多い（軽減不足の疑い）`; }
+        else if (ratio < 0.6) { cls = 'heal'; reason = `HP ${(ratio * 100).toFixed(0)}% の状態で ${blowEv.name} を受けた`; }
+        else { cls = 'gimmick'; reason = `${blowEv.name} で死亡（${n}人被弾）`; }
+      }
+      deathReports.push({
+        t: d.t, id: d.id, name: nm(d.id), job: jobs[d.id], synthetic: !!d.synthetic, cls, reason,
+        blow: blowEv ? { name: blowEv.name, id: blowEv.id, dmg: blowEv.dmg, t: blowEv.t, hits: n } : (kb ? { name: kb.name, id: kb.id, dmg: 0, t: kb.t, hits: 0 } : null),
+        hpBefore, mhp, shieldPct, mits, enemyMits: [...new Set(enemyMits)], vuln: [...new Set(vuln.map((v) => v.name))],
+        recent: evs.filter((e) => e.dmg > 0 || (oopsy[e.id] && oopsy[e.id].cat === 'knockback')).slice(-8)
+          .map((e) => ({ t: e.t, name: e.name, dmg: e.dmg, hp: e.hp, mhp: e.mhp })),
+        mech: (lastCastBefore(d.t) || {}).name || '', boss: phaseAt(d.t),
+      });
+    }
+    for (const r of deathReports) {
+      if (!r.synthetic) add({ t: r.t, sev: 'death', type: r.cls, who: [r.id], text: `${r.name} 死亡: ${r.reason}`, death: r });
+    }
+    issues.sort((a, b) => a.t - b.t);
+    // merge duplicate issue lines (same text within 300ms)
+    const merged = [];
+    for (const i of issues) {
+      const prev = merged[merged.length - 1];
+      if (prev && prev.text === i.text && i.t - prev.t < 300) continue;
+      merged.push(i);
+    }
+
+    // ---- verdict ----
+    const CLS_LABEL = { gimmick: 'ギミックミス', heal: 'ヒール不足', mit: '軽減不足', enrage: 'DPS不足（時間切れ）', unknown: '不明' };
+    const tail = lethalGroups.filter((x) => x.g.t >= pull.end - 20000 && !/^(攻撃|attack)$/.test(x.g.name));
+    let finalBlow = null;
+    for (const x of tail) if (!finalBlow || x.lethal.length >= finalBlow.lethal.length) finalBlow = x;
+    const realDeaths = deathReports.filter((d) => !d.synthetic);
+    const firstDeath = realDeaths[0] || null;
+    let category, headline, root = null, chain = [];
+    const fb = finalBlow ? finalBlow.g : null;
+    const fbEnr = finalBlow && finalBlow.g.hits.filter((h) => h.dmg > 0).length >= 2 ? enrageOf(finalBlow.g) : null;
+    const fbIsEnrage = !!(fbEnr && fbEnr.verdict === 'enrage');
+    if (pull.endReason === 'clear') {
+      category = 'clear'; headline = 'クリア';
+    } else if (fbIsEnrage) {
+      category = 'enrage';
+      const b = fbEnr.boss;
+      const tail = b ? `（ボス残りHP ${b.pct.toFixed(1)}%${fbEnr.shortSec ? `・約${fbEnr.shortSec.toFixed(1)}秒分の火力不足` : ''}）` : '';
+      if (firstDeath && firstDeath.t < fb.t - 5000) {
+        root = merged.find((i) => i.sev === 'death');
+        headline = `${fb.name} で時間切れ全滅${tail}。${fmt(firstDeath.t)} の ${firstDeath.name} の死亡以降、火力が落ちていた可能性`;
+      } else headline = `${fb.name} で時間切れ全滅${tail}`;
+    } else {
+      const wipeT = fb ? fb.t : pull.end;
+      chain = merged.filter((i) => (i.sev === 'fail' || i.sev === 'death') && i.t >= wipeT - 30000 && i.t <= wipeT + 500);
+      if (!chain.length && firstDeath) chain = merged.filter((i) => i.sev === 'death' || i.sev === 'fail').slice(0, 3);
+      root = chain[0] || null;
+      if (root) {
+        category = root.sev === 'fail' ? 'gimmick' : (root.death ? root.death.cls : 'unknown');
+        headline = root.sev === 'fail' ? `${root.text}` : `${root.text}`;
+        if (fb && root.t < fb.t - 1000) headline += ` → ${fmt(fb.t)} ${fb.name} で全滅`;
+      } else if (fb) {
+        category = 'unknown'; headline = `${fb.name} で全滅`;
+      } else {
+        category = 'unknown'; headline = '全滅の決め手が見つかりませんでした（途中リセットの可能性）';
+      }
+    }
+    if (root && !root.mech) root.mech = (lastCastBefore(root.t) || {}).name || '';
+    // furthest boss/phase reached
+    return {
+      category, categoryLabel: category === 'clear' ? 'クリア' : CLS_LABEL[category] || category,
+      headline, root, chain, issues: merged, deaths: deathReports,
+      finalBlow: fb ? { t: fb.t, name: fb.name, id: fb.id, n: finalBlow.lethal.length, enrage: fbEnr } : null,
+      lastBoss: phaseAt(pull.end), lastMech: (lastCastBefore(pull.end) || {}).name || '', duration: pull.end,
+      groups,
+    };
+  }
+
+  // cross-pull ability stats: median damage per hit, share of hits on tanks
+  function buildStats(pulls) {
+    const acc = {};
+    const sizes = {}, rep = {};
+    for (const p of pulls) {
+      const by = {};
+      for (const e of p.events) {
+        if (!e.tgt || !(e.dmg > 0)) continue;
+        (by[e.tgt + '|' + e.id] = by[e.tgt + '|' + e.id] || []).push(e.t);
+      }
+      for (const [k, ts] of Object.entries(by)) {
+        const id = k.split('|')[1];
+        const r = rep[id] || (rep[id] = { n: 0, m: 0 });
+        for (let i = 0; i < ts.length; i++) {
+          r.n++;
+          if ((i > 0 && ts[i] - ts[i - 1] < 3000) || (i + 1 < ts.length && ts[i + 1] - ts[i] < 3000)) r.m++;
+        }
+      }
+      for (const g of groupHits(p.events)) {
+        const n = g.hits.filter((h) => h.dmg > 0).length;
+        if (n) (sizes[g.id] = sizes[g.id] || []).push(n);
+      }
+      for (const e of p.events) {
+        if (!e.tgt || !(e.dmg > 0)) continue;
+        const a = acc[e.id] || (acc[e.id] = { d: [], tank: 0, all: 0 });
+        a.all++; if (ROLE[p.jobs ? p.jobs[e.tgt] : ''] === 'tank') a.tank++;
+        if (e.dmg < 9000000) a.d.push(e.dmg);
+      }
+    }
+    const out = {};
+    const wt = {};
+    for (const p of pulls) {
+      const ps = phaseStarts(p);
+      for (const c of wipeCandidates(p)) {
+        const name = (p.enemies[c.g.src] || {}).name || (p.names || {})[c.g.src];
+        (wt[c.g.id] = wt[c.g.id] || []).push({ pull: p.index, phaseT: c.g.t - (ps[name] || 0) });
+      }
+    }
+    out.__wipeTimes = wt;
+    for (const [k, a] of Object.entries(acc)) {
+      const d = a.d.sort((x, y) => x - y);
+      const sz = (sizes[k] || []).sort((x, y) => x - y);
+      out[k] = { count: d.length, median: d.length ? d[d.length >> 1] : 0, tankRatio: a.all ? a.tank / a.all : 0,
+        nMedian: sz.length >= 3 ? sz[sz.length >> 1] : 0, multi: rep[k] && rep[k].n >= 6 ? rep[k].m / rep[k].n : 0 };
+    }
+    return out;
+  }
+
+  const api = { Parser, analyze, buildStats, phaseStarts, bossAt, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.WipeScope = api;
+})(typeof window !== 'undefined' ? window : globalThis);

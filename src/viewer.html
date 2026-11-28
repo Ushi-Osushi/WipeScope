@@ -1,0 +1,1198 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WipeScope — ワイプ原因リプレイ</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#0a0c11">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Noto+Sans+JP:wght@400;500;700&family=Noto+Serif+JP:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #0f1115; --panel: #171a21; --panel2: #1e222b; --line: #2a2f3a; --text: #e6e8ee; --dim: #8b93a6;
+  --tank: #4c8dff; --healer: #3ccf7a; --dps: #ff5c6c; --boss: #b07cff; --warn: #ffc24b; --fail: #ff4d5e;
+  --accent: #6ad1ff; --ok: #3ccf7a;
+  --gimmick: #ff8a3d; --heal: #3ccf7a; --mit: #4c8dff; --enrage: #c27dff; --unknown: #8b93a6;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+  font: 13px/1.5 "Hiragino Sans", "Yu Gothic UI", "Meiryo", system-ui, sans-serif; }
+button { white-space: nowrap; font: inherit; color: inherit; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px;
+  padding: 4px 10px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.on { background: #24425a; border-color: var(--accent); }
+.app { display: grid; grid-template-columns: 270px 1fr 380px; grid-template-rows: 48px 1fr; height: 100vh; }
+header { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 0 14px; border-bottom: 1px solid var(--line);
+  background: var(--panel); }
+header h1 { font-size: 15px; margin: 0; letter-spacing: .04em; }
+header h1 span { color: var(--accent); }
+header .sp { flex: 1; }
+#status { color: var(--dim); font-size: 12px; }
+#live { font-size: 12px; padding: 2px 8px; border-radius: 10px; background: #2a2f3a; color: var(--dim); }
+#live.on { background: #133a28; color: var(--ok); }
+#pulls { }
+aside, .right { overflow: auto; border-right: 1px solid var(--line); background: var(--panel); }
+.right { border-right: 0; border-left: 1px solid var(--line); }
+.pull { padding: 9px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.pull:hover { background: var(--panel2); }
+.pull.sel { background: #1d2a38; box-shadow: inset 3px 0 0 var(--accent); }
+.pull .top { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--dim); }
+.pull .top b { color: var(--text); font-size: 13px; }
+.pull .hl { margin-top: 3px; font-size: 12px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.chip { display: inline-block; padding: 0 7px; border-radius: 9px; font-size: 11px; font-weight: 600; color: #111; }
+.c-gimmick { background: var(--gimmick); } .c-heal { background: var(--heal); } .c-mit { background: var(--mit); color: #fff; }
+.c-enrage { background: var(--enrage); color: #fff; } .c-unknown { background: var(--unknown); } .c-clear { background: var(--ok); }
+main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.stage { flex: 1; position: relative; min-height: 0; display: flex; align-items: center; justify-content: center; }
+#cv { display: block; }
+.hud { position: absolute; left: 12px; top: 10px; pointer-events: none; max-width: 55%; }
+.hud .mech { font-size: 16px; font-weight: 700; text-shadow: 0 1px 3px #000; }
+.hud .boss { color: var(--dim); font-size: 12px; }
+.casts { position: absolute; right: 12px; top: 10px; width: 240px; pointer-events: none; }
+.cast { background: #000a; border: 1px solid var(--line); border-radius: 5px; padding: 3px 7px; margin-bottom: 4px; font-size: 12px; }
+.cast .bar { height: 4px; background: #333; border-radius: 2px; margin-top: 3px; overflow: hidden; }
+.cast .bar i { display: block; height: 100%; background: var(--warn); }
+.drop { position: absolute; inset: 20px; border: 2px dashed var(--line); border-radius: 14px; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 10px; color: var(--dim); text-align: center; padding: 20px; }
+.drop.hide { display: none; }
+.drop strong { color: var(--text); font-size: 16px; }
+.drop code { background: var(--panel2); padding: 2px 6px; border-radius: 4px; color: var(--text); }
+.controls { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--panel); }
+#time { font-variant-numeric: tabular-nums; min-width: 92px; color: var(--dim); }
+#tl { flex: 1; height: 34px; cursor: pointer; display: block; }
+.right section { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.right h2 { font-size: 12px; color: var(--dim); margin: 0 0 6px; font-weight: 600; letter-spacing: .05em; }
+.verdict .cat { font-size: 20px; font-weight: 800; }
+.verdict .head { margin-top: 4px; font-size: 13px; }
+.verdict .meta { margin-top: 6px; color: var(--dim); font-size: 12px; }
+.issue { display: grid; grid-template-columns: 50px 14px 1fr; gap: 6px; padding: 4px 4px; border-radius: 4px; cursor: pointer; font-size: 12px; }
+.issue:hover { background: var(--panel2); }
+.issue .t { color: var(--dim); font-variant-numeric: tabular-nums; }
+.dot { width: 9px; height: 9px; border-radius: 50%; margin-top: 5px; }
+.d-fail { background: var(--fail); } .d-warn { background: var(--warn); } .d-death { background: #fff; box-shadow: 0 0 0 2px var(--fail); }
+.issue .mech { color: var(--dim); font-size: 11px; }
+.filters { display: flex; gap: 4px; margin-bottom: 6px; }
+.filters button { padding: 1px 8px; font-size: 11px; }
+.recap table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.recap td, .recap th { padding: 2px 4px; border-bottom: 1px solid var(--line); text-align: left; }
+.recap th { color: var(--dim); font-weight: 500; }
+.recap .num { text-align: right; font-variant-numeric: tabular-nums; }
+.kv { display: grid; grid-template-columns: 90px 1fr; gap: 2px 8px; font-size: 12px; margin: 6px 0; }
+.kv span:nth-child(odd) { color: var(--dim); }
+.tags span { display: inline-block; background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; margin: 1px 2px 1px 0; font-size: 11px; }
+.tags span.mitE { border-color: #6a5acd; }
+.tags span.vuln { border-color: var(--fail); color: #ffb3ba; }
+.party { display: grid; grid-template-columns: 1fr; gap: 3px; }
+.pm { display: grid; grid-template-columns: 36px 1fr 70px; gap: 6px; align-items: center; font-size: 12px; padding: 2px 4px; border-radius: 4px; cursor: pointer; }
+.pm:hover { background: var(--panel2); }
+.pm.sel { outline: 1px solid var(--accent); }
+.pm .job { font-weight: 700; text-align: center; border-radius: 3px; color: #111; font-size: 11px; }
+.pm .hpb { height: 6px; background: #333; border-radius: 3px; overflow: hidden; }
+.pm .hpb i { display: block; height: 100%; background: var(--ok); }
+.pm .hpt { color: var(--dim); font-variant-numeric: tabular-nums; text-align: right; font-size: 11px; }
+.pm.dead { opacity: .45; }
+.note { color: var(--dim); font-size: 11px; }
+#progress { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); width: 0; transition: width .1s; }
+.toast { position: fixed; left: 50%; top: 60px; transform: translateX(-50%); background: #3b1a20; border: 1px solid var(--fail);
+  padding: 8px 16px; border-radius: 8px; font-weight: 700; display: none; z-index: 10; }
+select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 3px; }
+#sharePanel { position: fixed; right: 14px; top: 52px; width: 380px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  padding: 14px; z-index: 20; box-shadow: 0 10px 30px #000a; display: none; }
+#sharePanel.open { display: block; }
+#sharePanel h3 { margin: 0 0 8px; font-size: 14px; }
+#sharePanel .row { display: flex; gap: 6px; align-items: center; margin: 8px 0; }
+#sharePanel input[type=text] { flex: 1; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }
+#shareBtn.on { background: #133a28; border-color: var(--ok); }
+.roombar { display: none; padding: 6px 12px; background: #13283a; border-bottom: 1px solid var(--line); font-size: 12px; }
+.roombar.on { display: block; }
+label.ck { display: flex; gap: 4px; align-items: center; color: var(--dim); font-size: 12px; cursor: pointer; }
+
+/* ===== FF14-inspired theme (original styling; no official assets) =====
+   Dark translucent windows, bronze/gold trim, engraved title bars,
+   party list & cast bars shaped like an MMO HUD, waymark colours on the field. */
+:root {
+  --bg: #07090d; --panel: rgba(18, 21, 29, .92); --panel2: rgba(34, 39, 52, .9); --line: #3a3426; --text: #ece6d6; --dim: #a39a82;
+  --gold: #d6b36a; --gold2: #8c7444; --gold3: #f3dfaa; --sel: rgba(96, 156, 224, .22);
+  --tank: #3e74d6; --healer: #3f9d4a; --dps: #b8443c; --warn: #e8b04a; --fail: #e0483e; --accent: #8fc4ff; --ok: #6fcf6a;
+  --gimmick: #d9822b; --heal: #4fae55; --mit: #4a86d8; --enrage: #9b6fd6; --unknown: #7d7766;
+}
+html, body { font-family: "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif; letter-spacing: .02em;
+  background: radial-gradient(ellipse at 50% 30%, #1a1f2c 0%, #0b0d13 55%, #050608 100%); }
+.app { gap: 0; }
+/* window frames */
+aside, .right, header, .controls, #sharePanel, .toast {
+  background: linear-gradient(180deg, rgba(30, 34, 45, .95), rgba(13, 15, 21, .95));
+  border-color: var(--gold2);
+  box-shadow: inset 0 0 0 1px rgba(243, 223, 170, .06), inset 0 1px 0 rgba(255, 255, 255, .06);
+}
+header { border-bottom: 1px solid var(--gold2); position: relative; }
+header::after { content: ""; position: absolute; left: 0; right: 0; bottom: -4px; height: 3px;
+  background: linear-gradient(90deg, transparent, rgba(214, 179, 106, .55) 20%, rgba(243, 223, 170, .9) 50%, rgba(214, 179, 106, .55) 80%, transparent); opacity: .5; }
+header h1 { font-family: Cinzel, "Noto Serif JP", serif; font-size: 20px; font-weight: 700; color: var(--gold3);
+  text-shadow: 0 0 8px rgba(214, 179, 106, .35), 0 1px 0 #000; letter-spacing: .08em; }
+header h1 span { color: var(--gold); }
+header h1 small { font-family: "Noto Serif JP", serif; letter-spacing: .1em; }
+aside { border-right: 1px solid var(--gold2); }
+.right { border-left: 1px solid var(--gold2); }
+/* buttons: bevelled plates */
+button, select {
+  background: linear-gradient(180deg, #3a3f4d 0%, #23262f 52%, #1a1c23 100%); color: var(--text);
+  border: 1px solid #6b5a36; border-radius: 4px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 1px 2px #000;
+  padding: 4px 12px; font-family: inherit;
+}
+button:hover { border-color: var(--gold); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), 0 0 8px rgba(214, 179, 106, .45); }
+button.on, #shareBtn.on { background: linear-gradient(180deg, #46608a, #263752); border-color: #9cc6ff; }
+#live { border: 1px solid #4a4434; background: rgba(0, 0, 0, .35); border-radius: 3px; }
+#live.on { color: #b9f5a8; border-color: #5c8a4a; background: rgba(40, 80, 30, .35); }
+/* engraved section headings */
+.right h2, #sharePanel h3 {
+  font-family: "Noto Serif JP", serif; font-weight: 700; color: var(--gold3); font-size: 13px; letter-spacing: .12em;
+  margin: -12px -14px 10px; padding: 7px 14px 6px; border-bottom: 1px solid var(--gold2);
+  background: linear-gradient(90deg, rgba(214, 179, 106, .18), rgba(214, 179, 106, .04) 70%, transparent);
+  text-shadow: 0 1px 0 #000;
+}
+.right h2::before, #sharePanel h3::before { content: "◆"; color: var(--gold); font-size: 9px; margin-right: 8px; vertical-align: 2px; }
+.verdict h2[style] { margin: 12px -14px 8px !important; }
+.right section { border-bottom: 1px solid rgba(140, 116, 68, .45); }
+/* duty list */
+.pull { border-bottom: 1px solid rgba(140, 116, 68, .3); position: relative; }
+.pull:hover { background: rgba(214, 179, 106, .07); }
+.pull.sel { background: linear-gradient(90deg, rgba(96, 156, 224, .32), rgba(96, 156, 224, .08)); box-shadow: inset 2px 0 0 var(--accent), inset 0 0 0 1px rgba(143, 196, 255, .25); }
+.pull .top b { font-family: Cinzel, serif; color: var(--gold3); font-size: 14px; }
+.roombar { background: linear-gradient(90deg, rgba(80, 130, 200, .3), transparent); border-bottom: 1px solid var(--gold2); color: #cfe3ff; }
+.chip { border-radius: 2px; color: #fff; text-shadow: 0 1px 0 rgba(0, 0, 0, .5); border: 1px solid rgba(255, 255, 255, .25);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25); font-weight: 700; }
+.c-gimmick { background: linear-gradient(180deg, #e9993f, #b4631c); } .c-heal { background: linear-gradient(180deg, #62c068, #2f7d36); }
+.c-mit { background: linear-gradient(180deg, #5b9ae8, #2f5ea8); } .c-enrage { background: linear-gradient(180deg, #b088e6, #6e46a8); }
+.c-unknown { background: linear-gradient(180deg, #8d8776, #5a5546); } .c-clear { background: linear-gradient(180deg, #e6c86e, #9c7a2a); }
+/* verdict like a result window */
+.verdict .cat .chip { font-family: "Noto Serif JP", serif; font-size: 15px !important; padding: 3px 14px !important; letter-spacing: .15em; }
+.verdict .head { font-size: 14px; line-height: 1.6; }
+/* party list (HUD style) */
+.party { gap: 4px; }
+.pm { grid-template-columns: 34px 1fr 74px; padding: 3px 6px; border: 1px solid transparent; border-radius: 3px; background: rgba(0, 0, 0, .2); }
+.pm:hover { border-color: rgba(214, 179, 106, .35); }
+.pm.sel { outline: none; border-color: var(--accent); background: var(--sel); }
+.pm .job { height: 24px; line-height: 24px; color: #fff; font-family: Cinzel, sans-serif; font-weight: 700; font-size: 11px;
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); text-shadow: 0 1px 1px #000; }
+.pm .hpb { height: 7px; background: #0b0c10; border: 1px solid #39352a; border-radius: 1px; }
+.pm .hpb i { background: linear-gradient(180deg, #a6f08f, #4caf3e) !important; box-shadow: 0 0 4px rgba(120, 220, 100, .5); }
+.pm .hpt { font-family: Cinzel, "Noto Sans JP", sans-serif; color: #e9f5e2; font-size: 12px; }
+.pm.dead .hpt { color: #ff9b8f; font-family: "Noto Sans JP", sans-serif; }
+/* cast bars */
+.cast { background: none; border: 0; padding: 0; margin-bottom: 8px; font-size: 12px; text-align: right; text-shadow: 0 1px 2px #000, 0 0 4px #000; }
+.cast b { color: #fff2c8; }
+.cast .bar { height: 8px; background: #111; border: 1px solid #6b5a36; border-radius: 1px; margin-top: 2px; }
+.cast .bar i { background: linear-gradient(180deg, #ffe08a, #f0a92e 60%, #b9711a) !important; box-shadow: 0 0 6px rgba(255, 190, 80, .6); }
+.hud .mech { font-family: "Noto Serif JP", serif; font-size: 20px; color: #fff4d6; text-shadow: 0 0 8px rgba(255, 190, 80, .45), 0 1px 2px #000; }
+.hud .boss { color: #ff9f8f; text-shadow: 0 1px 2px #000; }
+/* controls / seek bar */
+.controls { border-top: 1px solid var(--gold2); }
+#time { font-family: Cinzel, sans-serif; color: var(--gold3); }
+.drop { border: 1px solid var(--gold2); background: rgba(10, 12, 17, .75); border-radius: 4px;
+  box-shadow: inset 0 0 40px rgba(214, 179, 106, .08); }
+.drop strong { font-family: "Noto Serif JP", serif; color: var(--gold3); letter-spacing: .1em; }
+.drop code, .tags span { background: rgba(0, 0, 0, .4); border-color: #4a4434; }
+.issue:hover { background: rgba(214, 179, 106, .08); }
+.d-fail { background: var(--fail); box-shadow: 0 0 5px var(--fail); } .d-warn { background: var(--warn); }
+.recap td, .recap th { border-bottom-color: rgba(140, 116, 68, .3); }
+.toast { color: #ffe1d8; border: 1px solid #c8463e; border-radius: 3px; font-family: "Noto Serif JP", serif; letter-spacing: .1em;
+  background: linear-gradient(180deg, rgba(90, 20, 20, .95), rgba(40, 8, 8, .95)); box-shadow: 0 0 20px rgba(200, 60, 50, .5); }
+#sharePanel { border-radius: 4px; border: 1px solid var(--gold2); }
+#sharePanel input[type=text] { background: rgba(0, 0, 0, .45); border-color: #4a4434; border-radius: 2px; }
+::-webkit-scrollbar { width: 9px; } ::-webkit-scrollbar-track { background: #0c0d11; }
+::-webkit-scrollbar-thumb { background: linear-gradient(90deg, #5a4a2a, #8c7444); border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Wipe<span>Scope</span> <small style="color:var(--dim);font-weight:400">ワイプ原因リプレイ（試作）</small></h1>
+    <button id="openBtn">ログを開く</button>
+    <input id="file" type="file" accept=".log,.txt" hidden>
+    <button id="watchBtn" hidden title="ACT のログフォルダを指定すると、書き込まれるログを監視してワイプごとに積み上げます">フォルダを監視</button>
+    <button id="resumeBtn" hidden></button>
+    <label class="ck" id="existingWrap" hidden><input type="checkbox" id="loadExisting" checked> 今日のログも読み込む</label>
+    <span id="status">ACTの Network_*.log を開いてください</span>
+    <span class="sp"></span>
+    <button id="shareBtn" hidden>共有</button>
+    <label class="ck"><input type="checkbox" id="anon"> 名前を伏せる</label>
+    <label class="ck"><input type="checkbox" id="autoplay" checked> ワイプ時に自動再生</label>
+    <span id="live">ライブ未接続</span>
+  </header>
+  <aside><div class="roombar" id="roombar"></div><div id="pulls"></div></aside>
+  <main>
+    <div class="stage" id="stage">
+      <canvas id="cv"></canvas>
+      <div class="hud"><div class="mech" id="mech"></div><div class="boss" id="boss"></div></div>
+      <div class="casts" id="casts"></div>
+      <div class="drop" id="drop">
+        <strong>ACT のログファイルをここにドロップ</strong>
+        <div><code>%APPDATA%\Advanced Combat Tracker\FFXIVLogs\Network_*.log</code></div>
+        <div id="watchHint" class="note" hidden>または上の「フォルダを監視」で <b>FFXIVLogs フォルダ</b>を指定すると、<br>プレイ中のログを監視して、ワイプのたびに自動で積み上げ・表示します（Chrome / Edge）。</div>
+        <div class="note">ファイルはブラウザの中だけで解析され、どこにも送信されません。<br>
+          OverlayPlugin のオーバーレイとして読み込むと、ワイプのたびに自動で解析・再生します。</div>
+      </div>
+      <div id="progress"></div>
+    </div>
+    <div class="controls">
+      <button id="play">▶</button>
+      <select id="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option><option>4</option></select>
+      <button id="back10" title="10秒戻る">−10s</button>
+      <button id="toRoot" title="原因の10秒前へ">原因へ</button>
+      <span id="time">0:00.0</span>
+      <canvas id="tl"></canvas>
+    </div>
+  </main>
+  <div class="right" id="right">
+    <section class="verdict" id="verdict"><h2>判定</h2><div class="note">ログを開くとトライごとの判定が表示されます。</div></section>
+    <section><h2>パーティ</h2><div class="party" id="party"></div></section>
+    <section class="recap" id="recap"><h2>死亡レポート</h2><div class="note">タイムラインや一覧の死亡をクリック</div></section>
+    <section><h2>出来事</h2>
+      <div class="filters" id="filters"><button data-f="all" class="on">すべて</button><button data-f="fail">失敗</button><button data-f="death">死亡</button><button data-f="warn">注意</button></div>
+      <div id="issues"></div>
+    </section>
+    <section class="note">
+      判定はログからの自動推定です。範囲攻撃の形はゲームデータからの推定で、実際と違うことがあります。
+      回避可能技・失敗技の分類は cactbot（Apache-2.0）の oopsyraidsy データを参考にしています。
+    </section>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<div id="sharePanel">
+  <h3>固定メンバーと共有</h3>
+  <div id="shareBody"></div>
+</div>
+<script>/*CORE*/</script>
+<script>const DB = /*DB*/;</script>
+<script>
+(() => {
+'use strict';
+const WS = window.WipeScope;
+const $ = (s) => document.querySelector(s);
+const ROLE = WS.ROLE;
+const COLORS = { tank: '#3e74d6', healer: '#3f9d4a', dps: '#b8443c' };
+const CAT_CLASS = { gimmick: 'c-gimmick', heal: 'c-heal', mit: 'c-mit', enrage: 'c-enrage', unknown: 'c-unknown', clear: 'c-clear' };
+const ARENA = DB.arena || { x: 100, y: 100, r: 20 };
+
+const state = {
+  pulls: [], analyses: [], stats: {}, sel: -1, t: 0, playing: false, speed: 1, lastFrame: 0,
+  selPlayer: null, selDeath: null, filter: 'all', anon: false,
+};
+
+// ---------- names ----------
+function displayName(pull, id) {
+  if (!id) return '?';
+  if (state.anon && pull.party.includes(id)) {
+    const j = pull.jobs[id] || '?';
+    return j + (pull.party.indexOf(id) + 1);
+  }
+  return pull.names[id] || id;
+}
+function anonText(pull, text) {
+  if (!state.anon) return text;
+  let s = text;
+  for (const id of pull.party) {
+    const n = pull.names[id];
+    if (n) s = s.split(n).join(displayName(pull, id));
+  }
+  return s;
+}
+const fmt = WS.fmt;
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// ---------- loading ----------
+function resetAll() { state.pulls = []; state.analyses = []; state.sel = -1; }
+function makeParser(onPull) { return new WS.Parser({ onPull }); }
+
+async function loadFile(file) {
+  if (S.viewer) { clearInterval(S.pollTimer); S.viewer = false; S.room = null; history.replaceState(null, '', location.pathname); updateRoomBar(); }
+  resetAll();
+  $('#drop').classList.add('hide');
+  $('#status').textContent = `${file.name} を解析中…`;
+  const parser = makeParser((p) => state.pulls.push(p));
+  const reader = file.stream().getReader();
+  const dec = new TextDecoder('utf-8');
+  let buf = '', read = 0, lastUi = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    read += value.length;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    let start = 0;
+    while ((i = buf.indexOf('\n', start)) >= 0) {
+      const line = buf.slice(start, i).replace(/\r$/, '');
+      if (line) parser.feed(line);
+      start = i + 1;
+    }
+    buf = buf.slice(start);
+    const now = performance.now();
+    if (now - lastUi > 80) {
+      $('#progress').style.width = (read / file.size * 100).toFixed(1) + '%';
+      lastUi = now;
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  }
+  if (buf) parser.feed(buf);
+  if (parser.cur) parser.finish(parser.cur.t0 + (parser.cur.events.length ? parser.cur.events[parser.cur.events.length - 1].t : 0) + 1000, 'eof');
+  $('#progress').style.width = '0';
+  analyzeAll();
+  $('#status').textContent = `${file.name}: ${state.pulls.length} トライ`;
+  if (state.pulls.length) selectPull(state.pulls.length - 1, true);
+  else $('#status').textContent = `${file.name}: 戦闘が見つかりませんでした`;
+}
+
+function analyzeAll() {
+  if (typeof S !== 'undefined' && S.hosting) for (const p of state.pulls) enqueueShare(p);
+  if (typeof updateRoomBar === 'function' && typeof S !== 'undefined' && S.room) updateRoomBar();
+  state.stats = WS.buildStats(state.pulls);
+  state.analyses = state.pulls.map((p) => WS.analyze(p, DB, state.stats));
+  renderPullList();
+}
+
+// ---------- live (OverlayPlugin) ----------
+function startLive() {
+  const live = $('#live');
+  const parser = makeParser((p) => {
+    state.pulls.push(p);
+    analyzeAll();
+    const a = state.analyses[state.analyses.length - 1];
+    if (p.endReason === 'wipe') toast(`ワイプ検知: ${a.categoryLabel}`);
+    selectPull(state.pulls.length - 1, $('#autoplay').checked);
+  });
+  window.__wsParser = parser;
+  const onLine = (e) => { if (e && e.rawLine) parser.feed(e.rawLine); };
+  const go = () => {
+    window.addOverlayListener('LogLine', onLine);
+    window.startOverlayEvents();
+    live.textContent = 'ライブ接続中'; live.classList.add('on');
+    $('#drop').classList.add('hide');
+    $('#status').textContent = 'ACT からログを受信中。ワイプすると自動で表示します';
+  };
+  if (window.addOverlayListener) return go();
+  const s = document.createElement('script');
+  s.src = 'https://overlayplugin.github.io/OverlayPlugin/assets/shared/common.min.js';
+  s.onload = go;
+  s.onerror = () => { live.textContent = 'ライブ接続失敗'; };
+  document.head.appendChild(s);
+}
+if (window.OverlayPluginApi || /OVERLAY_WS=/.test(location.search)) startLive();
+
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.style.display = 'block';
+  clearTimeout(toast._h); toast._h = setTimeout(() => (t.style.display = 'none'), 4000);
+}
+
+// ---------- folder watching (File System Access API) ----------
+const W = { dir: null, fh: null, name: '', offset: 0, dec: null, buf: '', parser: null, timer: null, bulk: false, ticks: 0, busy: false };
+const idb = (() => {
+  const open = () => new Promise((res, rej) => { const r = indexedDB.open('wipescope', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  return {
+    async get(k) { try { const db = await open(); return await new Promise((res) => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); } catch (e) { return null; } },
+    async set(k, v) { try { const db = await open(); await new Promise((res) => { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = res; tx.onerror = res; }); } catch (e) { /* ignore */ } },
+  };
+})();
+function onWatchedPull(p) {
+  state.pulls.push(p);
+  if (W.bulk) return;
+  analyzeAll();
+  const a = state.analyses[state.analyses.length - 1];
+  if (p.endReason === 'wipe') { toast(`ワイプ検知 #${p.index}: ${a.categoryLabel}`); flashTitle(); }
+  selectPull(state.pulls.length - 1, $('#autoplay').checked);
+}
+let titleTimer = null;
+function flashTitle() {
+  const base = 'WipeScope — ワイプ原因リプレイ';
+  let n = 0; clearInterval(titleTimer);
+  titleTimer = setInterval(() => { document.title = (n++ % 2 ? '' : '⚠ ワイプ ') + base; if (n > 10) { clearInterval(titleTimer); document.title = base; } }, 700);
+}
+async function newestLog(dir) {
+  let best = null;
+  for await (const [name, h] of dir.entries()) {
+    if (h.kind !== 'file' || !/^Network_.*\.log$/i.test(name)) continue;
+    const f = await h.getFile();
+    if (!best || f.lastModified > best.f.lastModified) best = { name, h, f };
+  }
+  return best;
+}
+function feedText(text) {
+  W.buf += text;
+  let start = 0, i;
+  while ((i = W.buf.indexOf('\n', start)) >= 0) {
+    const line = W.buf.slice(start, i).replace(/\r$/, '');
+    if (line) W.parser.feed(line);
+    start = i + 1;
+  }
+  W.buf = W.buf.slice(start);
+}
+async function readNew(file, showProgress) {
+  const size = file.size;
+  if (size < W.offset) { W.offset = 0; W.buf = ''; W.dec = new TextDecoder('utf-8'); }
+  const CH = 4 << 20;
+  while (W.offset < size) {
+    const end = Math.min(size, W.offset + CH);
+    const ab = await file.slice(W.offset, end).arrayBuffer();
+    feedText(W.dec.decode(new Uint8Array(ab), { stream: true }));
+    W.offset = end;
+    if (showProgress) { $('#progress').style.width = (W.offset / size * 100).toFixed(1) + '%'; await new Promise((r) => setTimeout(r, 0)); }
+  }
+}
+async function openLog(n, fromStart) {
+  W.fh = n.h; W.name = n.name; W.dec = new TextDecoder('utf-8'); W.buf = '';
+  W.offset = fromStart ? 0 : n.f.size;
+  if (fromStart && n.f.size) {
+    W.bulk = true;
+    $('#status').textContent = `${n.name} を読み込み中…`;
+    await readNew(n.f, true);
+    $('#progress').style.width = '0';
+    W.bulk = false;
+    analyzeAll();
+    if (state.pulls.length) selectPull(state.pulls.length - 1, false);
+  }
+}
+function stopWatch() { clearInterval(W.timer); W.timer = null; }
+async function startWatch(dir) {
+  stopWatch();
+  resetAll(); renderPullList();
+  W.dir = dir; W.parser = makeParser(onWatchedPull); W.ticks = 0; W.fh = null;
+  $('#drop').classList.add('hide');
+  const live = $('#live'); live.textContent = `監視中: ${dir.name}`; live.classList.add('on');
+  const n = await newestLog(dir);
+  if (n) await openLog(n, $('#loadExisting').checked);
+  W.timer = setInterval(poll, 1000);
+  poll();
+}
+async function poll() {
+  if (W.busy || !W.dir) return;
+  W.busy = true;
+  try {
+    W.ticks++;
+    if (!W.fh || W.ticks % 10 === 0) {
+      const n = await newestLog(W.dir);
+      if (n && n.name !== W.name) {
+        // ACT started a new log file (restart / date change): follow it from the beginning
+        W.parser = W.parser || makeParser(onWatchedPull);
+        await openLog(n, !!W.fh);
+      }
+    }
+    if (W.fh) await readNew(await W.fh.getFile(), false);
+    const cur = W.parser && W.parser.cur;
+    const last = cur && cur.events.length ? cur.events[cur.events.length - 1].t : 0;
+    $('#status').textContent = W.fh
+      ? `${W.name} を監視中 · ${state.pulls.length} トライ` + (cur ? ` · 戦闘中 ${fmt(last)}` : ' · 待機中')
+      : 'Network_*.log を待っています（ACT がログを書き始めると自動で読み込みます）';
+  } catch (e) {
+    // ACT may be writing at the same moment: just retry on the next tick
+    if (e.name !== 'NotReadableError') $('#status').textContent = `ログの読み込みに失敗: ${e.message}`;
+  } finally { W.busy = false; }
+}
+async function pickFolder() {
+  try {
+    const dir = await window.showDirectoryPicker({ id: 'act-ffxivlogs', mode: 'read' });
+    await idb.set('dir', dir);
+    await startWatch(dir);
+  } catch (e) { if (e.name !== 'AbortError') $('#status').textContent = `フォルダを開けませんでした: ${e.message}`; }
+}
+(async () => {
+  if (!('showDirectoryPicker' in window)) return;
+  $('#watchBtn').hidden = false; $('#existingWrap').hidden = false; $('#watchHint').hidden = false;
+  $('#watchBtn').onclick = pickFolder;
+  const saved = await idb.get('dir');
+  if (saved) {
+    const b = $('#resumeBtn');
+    b.hidden = false; b.textContent = `前回のフォルダ（${saved.name}）を監視`;
+    b.onclick = async () => {
+      try {
+        const perm = await saved.requestPermission({ mode: 'read' });
+        if (perm === 'granted') { b.hidden = true; await startWatch(saved); }
+      } catch (e) { $('#status').textContent = `再開できませんでした: ${e.message}`; }
+    };
+  }
+})();
+window.__wsWatch = { startWatch, W };
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+// ---------- sharing (rooms) ----------
+const API_BASE = (() => { try { return localStorage.getItem('wipescope.api') || /*API*/''; } catch (e) { return /*API*/''; } })();
+const S = { room: null, key: null, title: '', anon: false, hosting: false, queue: [], uploading: false, viewer: false, known: new Set(), pollTimer: null, uploaded: 0 };
+const lsGet = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* ignore */ } };
+async function gzip(str) {
+  const s = new Blob([str]).stream().pipeThrough(new CompressionStream('gzip'));
+  return new Uint8Array(await new Response(s).arrayBuffer());
+}
+async function gunzip(buf) {
+  const s = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return await new Response(s).text();
+}
+function roomUrl(extra) {
+  const u = new URL(location.href);
+  u.search = ''; u.hash = 'r=' + S.room + (extra || '');
+  return u.toString();
+}
+function anonPull(p) {
+  const q = JSON.parse(JSON.stringify(p));
+  for (const id of q.party) q.names[id] = (q.jobs[id] || '?') + (q.party.indexOf(id) + 1);
+  return q;
+}
+async function api(path, opt) {
+  const r = await fetch(API_BASE + path, opt);
+  if (!r.ok) throw new Error((await r.text().catch(() => '')) || r.status);
+  return r;
+}
+async function createRoom(title, anon) {
+  const r = await api('/api/rooms', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }) });
+  const j = await r.json();
+  Object.assign(S, { room: j.room, key: j.key, title, anon, hosting: true, uploaded: 0 });
+  lsSet('wipescope.host', { room: j.room, key: j.key, title, anon });
+  startHosting();
+}
+function resumeRoom(saved) {
+  Object.assign(S, { room: saved.room, key: saved.key, title: saved.title || '', anon: !!saved.anon, hosting: true, uploaded: 0 });
+  startHosting(true);
+}
+async function startHosting(resume) {
+  // when resuming, skip pulls the room already has (matched by start time)
+  let have = new Set();
+  if (resume) {
+    try { const ix = await (await api(`/api/rooms/${S.room}`)).json(); have = new Set(ix.pulls.map((x) => x.start)); S.uploaded = ix.pulls.length; } catch (e) { /* ignore */ }
+  }
+  for (const p of state.pulls) if (!p._shared && !have.has(p.startLocal)) enqueueShare(p); else p._shared = true;
+  renderShare(); updateRoomBar();
+  $('#shareBtn').classList.add('on');
+}
+function enqueueShare(p) {
+  if (!S.hosting || p._shared || p._queued) return;
+  p._queued = true; S.queue.push(p); pumpUploads();
+}
+async function pumpUploads() {
+  if (S.uploading) return;
+  S.uploading = true;
+  try {
+    while (S.queue.length) {
+      const p = S.queue[0];
+      const data = S.anon ? anonPull(p) : p;
+      const body = await gzip(JSON.stringify(data));
+      const meta = encodeURIComponent(JSON.stringify({ start: p.startLocal, dur: p.end, end: p.endReason, zone: p.zone }));
+      let ok = false;
+      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+        try {
+          await api(`/api/rooms/${S.room}/pulls`, { method: 'POST', headers: { 'X-Room-Key': S.key, 'X-Pull-Meta': meta, 'Content-Type': 'application/octet-stream' }, body });
+          ok = true;
+        } catch (e) { await new Promise((r) => setTimeout(r, 1500 * (attempt + 1))); }
+      }
+      if (!ok) { toast('共有のアップロードに失敗しました（あとで再試行します）'); setTimeout(pumpUploads, 15000); break; }
+      p._shared = true; p._queued = false; S.queue.shift(); S.uploaded++;
+      renderShare(); updateRoomBar();
+    }
+  } finally { S.uploading = false; }
+}
+function updateRoomBar() {
+  const b = $('#roombar');
+  if (!S.room) { b.classList.remove('on'); return; }
+  b.classList.add('on');
+  b.textContent = S.hosting
+    ? `共有中: ${S.title || 'ルーム'} · ${S.uploaded} トライ${S.queue.length ? `（送信待ち ${S.queue.length}）` : ''}`
+    : `共有ルーム: ${S.title || ''} · ${state.pulls.length} トライ · 新しいトライは自動で届きます`;
+}
+function renderShare() {
+  const el = $('#shareBody');
+  if (!API_BASE) { el.innerHTML = '<div class="note">共有サーバーが設定されていません。</div>'; return; }
+  if (S.room) {
+    const sceneBtn = state.sel >= 0 && state.pulls[state.sel] && state.pulls[state.sel]._rid !== undefined || S.hosting;
+    el.innerHTML = `<div class="note">${S.hosting ? 'このURLを固定メンバーに送ると、全員が同じリプレイを見られます。新しいワイプは自動で追加されます。' : '共有ルームを表示中です。'}</div>
+      <div class="row"><input type="text" id="roomUrl" readonly value="${esc(roomUrl())}"><button id="copyRoom">コピー</button></div>
+      <div class="row"><button id="copyScene">今見ている場面のURLをコピー</button></div>
+      ${S.hosting ? `<div class="note">アップロード済み ${S.uploaded} トライ${S.queue.length ? ` · 送信待ち ${S.queue.length}` : ''}${S.anon ? ' · 名前を伏せて共有中' : ''}</div>
+      <div class="row"><button id="stopShare">共有を終了（このブラウザでのアップロードを止める）</button></div>` : ''}`;
+    $('#copyRoom').onclick = () => copyText(roomUrl());
+    $('#copyScene').onclick = () => {
+      const p = state.pulls[state.sel];
+      if (!p) return;
+      const pid = p._rid || (p._sharedId) || '';
+      copyText(roomUrl(`&p=${encodeURIComponent(p.startLocal)}&t=${(state.t / 1000).toFixed(1)}`));
+    };
+    if (S.hosting) $('#stopShare').onclick = () => { S.hosting = false; S.queue = []; $('#shareBtn').classList.remove('on'); renderShare(); updateRoomBar(); };
+    return;
+  }
+  const saved = lsGet('wipescope.host');
+  el.innerHTML = `<div class="note">共有ルームを作ると、読み込んだトライとこれからのワイプがアップロードされ、URLを知っている人は全員同じリプレイを見られます。</div>
+    <div class="row"><input type="text" id="roomTitle" placeholder="ルーム名（例：絶もう 8日目）" value="${esc(new Date().toLocaleDateString('ja-JP'))}"></div>
+    <label class="ck"><input type="checkbox" id="roomAnon"> 名前を伏せて共有（ジョブ＋番号で表示）</label>
+    <div class="row"><button id="mkRoom">共有ルームを作る</button>${saved ? `<button id="resRoom">前回のルーム「${esc(saved.title || saved.room)}」に追加</button>` : ''}</div>
+    <div class="note">データは共有サーバーに保存され、一定期間後に自動で削除されます。</div>`;
+  $('#mkRoom').onclick = async () => {
+    try { await createRoom($('#roomTitle').value.trim(), $('#roomAnon').checked); } catch (e) { toast('ルームを作れませんでした: ' + e.message); }
+  };
+  if (saved) $('#resRoom').onclick = () => resumeRoom(saved);
+}
+async function copyText(s) {
+  try { await navigator.clipboard.writeText(s); toast('URLをコピーしました'); } catch (e) { prompt('このURLをコピーしてください', s); }
+}
+$('#shareBtn').onclick = () => { $('#sharePanel').classList.toggle('open'); renderShare(); };
+document.addEventListener('mousedown', (e) => { const sp = $('#sharePanel'); if (sp.classList.contains('open') && !sp.contains(e.target) && e.target.id !== 'shareBtn') sp.classList.remove('open'); });
+if (API_BASE) $('#shareBtn').hidden = false;
+
+// viewer: open a room from the URL (#r=ROOM&p=START&t=SECONDS)
+async function openRoomFromHash() {
+  const m = /(?:^|[#&])r=([A-Za-z0-9_-]{8,40})/.exec(location.hash);
+  if (!m || !API_BASE) return false;
+  const hp = new URLSearchParams(location.hash.slice(1));
+  S.room = m[1]; S.viewer = true;
+  $('#drop').classList.add('hide');
+  $('#status').textContent = '共有ルームを読み込み中…';
+  const live = $('#live'); live.textContent = '共有ルーム'; live.classList.add('on');
+  await syncRoom(true, hp.get('p'), hp.get('t'));
+  S.pollTimer = setInterval(() => syncRoom(false), 5000);
+  return true;
+}
+async function syncRoom(first, wantStart, wantT) {
+  let ix;
+  try { ix = await (await api(`/api/rooms/${S.room}`)).json(); } catch (e) {
+    if (first) $('#status').textContent = '共有ルームが見つかりません（URLが正しいか、期限切れでないか確認してください）';
+    return;
+  }
+  S.title = ix.title || '';
+  const fresh = ix.pulls.filter((x) => !S.known.has(x.id));
+  if (!fresh.length) { if (first) { $('#status').textContent = `${S.title} · まだトライがありません`; updateRoomBar(); } return; }
+  const wasAtLatest = state.sel === state.pulls.length - 1;
+  let done = 0;
+  const got = [];
+  const worker = async () => {
+    while (fresh.length) {
+      const x = fresh.shift();
+      try {
+        const buf = await (await api(`/api/rooms/${S.room}/pulls/${x.id}`)).arrayBuffer();
+        const p = JSON.parse(await gunzip(buf));
+        p.index = x.index; p._rid = x.id; p._shared = true;
+        got.push(p); S.known.add(x.id);
+      } catch (e) { /* retry next poll */ }
+      done++;
+      if (first) $('#status').textContent = `共有ルームを読み込み中… ${done}/${done + fresh.length}`;
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  if (!got.length) return;
+  state.pulls.push(...got);
+  state.pulls.sort((a, b) => a.index - b.index);
+  analyzeAll();
+  $('#status').textContent = `${S.title || '共有ルーム'} · ${state.pulls.length} トライ`;
+  updateRoomBar();
+  if (first) {
+    let i = state.pulls.length - 1;
+    if (wantStart) { const k = state.pulls.findIndex((p) => p.startLocal === wantStart); if (k >= 0) i = k; }
+    selectPull(i, false);
+    if (wantT !== null && wantT !== undefined) seek(parseFloat(wantT) * 1000);
+  } else {
+    const last = got[got.length - 1];
+    toast(`新しいトライ #${last.index}: ${state.analyses[state.pulls.indexOf(last)].categoryLabel}`);
+    flashTitle();
+    if (wasAtLatest || state.sel < 0) selectPull(state.pulls.indexOf(last), $('#autoplay').checked);
+    else renderPullList();
+  }
+}
+window.__wsShare = S;
+
+// ---------- pull list ----------
+function renderPullList() {
+  const el = $('#pulls');
+  el.innerHTML = '';
+  state.pulls.forEach((p, i) => {
+    const a = state.analyses[i];
+    const d = document.createElement('div');
+    d.className = 'pull' + (i === state.sel ? ' sel' : '');
+    d.innerHTML = `<div class="top"><b>#${p.index}</b> ${esc(p.startLocal.slice(11, 16))} · ${fmt(p.end)}
+      <span class="chip ${CAT_CLASS[a.category] || 'c-unknown'}">${esc(a.categoryLabel)}</span></div>
+      <div class="hl">${esc(anonText(p, a.headline))}</div>
+      <div class="note">${esc(a.lastBoss)}${a.lastMech ? ' / ' + esc(a.lastMech) : ''}</div>`;
+    d.onclick = () => selectPull(i, false);
+    el.appendChild(d);
+  });
+}
+
+function selectPull(i, autoplay) {
+  state.sel = i; state.selDeath = null;
+  const a = state.analyses[i];
+  renderPullList();
+  renderVerdict(); renderIssues(); renderRecap();
+  const p = state.pulls[i];
+  const target = a.root ? a.root.t - 10000 : (a.finalBlow ? a.finalBlow.t - 15000 : 0);
+  seek(Math.max(0, target));
+  setPlaying(!!autoplay);
+  if (a.root && a.root.death) { state.selDeath = a.root.death; renderRecap(); }
+  drawTimeline();
+}
+
+// ---------- verdict / issues / recap ----------
+function renderVerdict() {
+  const p = state.pulls[state.sel], a = state.analyses[state.sel];
+  const counts = { fail: 0, warn: 0, death: 0 };
+  for (const i of a.issues) counts[i.sev] = (counts[i.sev] || 0) + 1;
+  const chain = (a.chain || []).slice(0, 6).map((c) =>
+    `<div class="issue" data-t="${c.t}"><span class="t">${fmt(c.t)}</span><span class="dot d-${c.sev}"></span><span>${esc(anonText(p, c.text))}</span></div>`).join('');
+  $('#verdict').innerHTML = `<h2>判定 #${p.index}（${esc(p.startLocal)}）</h2>
+    <div class="cat"><span class="chip ${CAT_CLASS[a.category]}" style="font-size:14px;padding:2px 10px">${esc(a.categoryLabel)}</span></div>
+    <div class="head">${esc(anonText(p, a.headline))}</div>
+    <div class="meta">到達: ${esc(a.lastBoss)}${a.lastMech ? ' / ' + esc(a.lastMech) : ''} · 戦闘時間 ${fmt(a.duration)}<br>
+    失敗 ${counts.fail} · 注意 ${counts.warn} · 死亡 ${counts.death}</div>
+    ${enrageBox(a)}
+    ${chain ? `<h2 style="margin-top:10px">全滅までの流れ</h2>${chain}` : ''}`;
+  $('#verdict').querySelectorAll('.issue').forEach((d) => (d.onclick = () => seek(+d.dataset.t - 5000)));
+}
+
+function enrageBox(a) {
+  const e = a.finalBlow && a.finalBlow.enrage;
+  if (!e || (!e.evidence.length && !e.boss)) return '';
+  const label = e.verdict === 'enrage' ? `時間切れと判定（確度${e.score >= 5 ? '高' : '中'}）` : e.verdict === 'fail' ? '時間切れではなく、ギミック失敗による全滅技と判定' : '時間切れではないと判定';
+  const boss = e.boss ? `<div>ボス残りHP ${e.boss.pct.toFixed(1)}%（${Math.round(e.boss.hp).toLocaleString()}）${e.verdict === 'enrage' && e.shortSec ? ` · 推定 約${e.shortSec.toFixed(1)}秒分の火力不足` : ''}</div>` : '';
+  return `<h2 style="margin-top:10px">全滅技 ${esc(a.finalBlow.name)} の判定</h2><div class="note" style="color:var(--text)">${label}</div>${boss}
+    <ul style="margin:4px 0 0 18px;padding:0" class="note">${e.evidence.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
+}
+
+function renderIssues() {
+  const p = state.pulls[state.sel], a = state.analyses[state.sel];
+  const el = $('#issues');
+  const list = a.issues.filter((i) => state.filter === 'all' || i.sev === state.filter);
+  el.innerHTML = list.map((i, k) => `<div class="issue" data-k="${a.issues.indexOf(i)}">
+      <span class="t">${fmt(i.t)}</span><span class="dot d-${i.sev}"></span>
+      <span>${esc(anonText(p, i.text))}${i.mech ? `<div class="mech">${esc(i.mech)}</div>` : ''}</span></div>`).join('') ||
+    '<div class="note">なし</div>';
+  el.querySelectorAll('.issue').forEach((d) => (d.onclick = () => {
+    const i = a.issues[+d.dataset.k];
+    seek(i.t - 5000);
+    if (i.death) { state.selDeath = i.death; renderRecap(); }
+    if (i.who && i.who[0]) state.selPlayer = i.who[0];
+  }));
+}
+
+function renderRecap() {
+  const el = $('#recap');
+  const p = state.pulls[state.sel];
+  const d = state.selDeath;
+  if (!d) { el.innerHTML = '<h2>死亡レポート</h2><div class="note">タイムラインや一覧の死亡をクリック</div>'; return; }
+  const pct = (v) => (d.mhp ? (v / d.mhp * 100).toFixed(0) + '%' : '-');
+  const rows = d.recent.map((e) => `<tr><td>${fmt(e.t)}</td><td>${esc(e.name)}</td>
+      <td class="num">${e.dmg ? e.dmg.toLocaleString() : 'KB'}</td><td class="num">${e.hp !== null ? pct(e.hp) : '-'}</td></tr>`).join('');
+  el.innerHTML = `<h2>死亡レポート</h2>
+    <div><b>${esc(displayName(p, d.id))}</b> (${esc(d.job || '')}) — ${fmt(d.t)}
+      <span class="chip ${CAT_CLASS[d.cls]}">${esc({ gimmick: 'ギミック', heal: 'ヒール不足', mit: '軽減不足', enrage: '時間切れ', unknown: '不明' }[d.cls])}</span></div>
+    <div style="margin:4px 0">${esc(anonText(p, d.reason))}</div>
+    <div class="kv">
+      <span>ギミック</span><span>${esc(d.mech || '-')}</span>
+      <span>被弾前HP</span><span>${d.hpBefore !== null ? d.hpBefore.toLocaleString() + ' / ' + (d.mhp || 0).toLocaleString() + '（' + pct(d.hpBefore) + '）' : '-'}</span>
+      <span>バリア</span><span>${d.shieldPct ? d.shieldPct + '%' : 'なし'}</span>
+      <span>決め手</span><span>${d.blow ? esc(d.blow.name) + (d.blow.dmg ? ' ' + d.blow.dmg.toLocaleString() : '') + (d.blow.hits ? `（${d.blow.hits}人被弾）` : '') : '-'}</span>
+    </div>
+    <div class="tags">軽減: ${d.mits.length || d.enemyMits.length ? d.mits.map((m) => `<span>${esc(m)}</span>`).join('') + d.enemyMits.map((m) => `<span class="mitE">${esc(m)}</span>`).join('') : '<span>なし</span>'}</div>
+    ${d.vuln.length ? `<div class="tags">デバフ: ${d.vuln.map((m) => `<span class="vuln">${esc(m)}</span>`).join('')}</div>` : ''}
+    <table style="margin-top:6px"><tr><th>時刻</th><th>直前の被弾</th><th class="num">ダメージ</th><th class="num">被弾前HP</th></tr>${rows}</table>
+    <div style="margin-top:6px"><button id="toDeath">この死亡の5秒前へ</button></div>`;
+  $('#toDeath').onclick = () => { seek(d.t - 5000); state.selPlayer = d.id; setPlaying(true); };
+}
+
+document.querySelectorAll('#filters button').forEach((b) => (b.onclick = () => {
+  state.filter = b.dataset.f;
+  document.querySelectorAll('#filters button').forEach((x) => x.classList.toggle('on', x === b));
+  if (state.sel >= 0) renderIssues();
+}));
+
+// ---------- playback ----------
+function seek(t) {
+  const p = state.pulls[state.sel];
+  if (!p) return;
+  state.t = Math.max(-3000, Math.min(p.end, t));
+  draw(); drawTimeline();
+}
+function setPlaying(on) {
+  state.playing = on; $('#play').textContent = on ? '❚❚' : '▶';
+  state.lastFrame = performance.now();
+}
+$('#play').onclick = () => setPlaying(!state.playing);
+$('#speed').onchange = (e) => (state.speed = +e.target.value);
+$('#back10').onclick = () => seek(state.t - 10000);
+$('#toRoot').onclick = () => { const a = state.analyses[state.sel]; if (a && a.root) seek(a.root.t - 10000); };
+$('#anon').onchange = (e) => { state.anon = e.target.checked; if (state.sel >= 0) { renderPullList(); renderVerdict(); renderIssues(); renderRecap(); } };
+document.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.code === 'Space') { e.preventDefault(); setPlaying(!state.playing); }
+  if (e.code === 'ArrowLeft') seek(state.t - (e.shiftKey ? 10000 : 2000));
+  if (e.code === 'ArrowRight') seek(state.t + (e.shiftKey ? 10000 : 2000));
+});
+function tick(now) {
+  if (state.playing && state.sel >= 0) {
+    const dt = (now - state.lastFrame) * state.speed;
+    const p = state.pulls[state.sel];
+    state.t += dt;
+    if (state.t >= p.end) { state.t = p.end; setPlaying(false); }
+    draw(); drawTimeline();
+  }
+  state.lastFrame = now;
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+// ---------- geometry ----------
+const cv = $('#cv'), ctx = cv.getContext('2d');
+let view = { s: 10, ox: 0, oy: 0, size: 600 };
+function resize() {
+  const st = $('#stage');
+  const size = Math.max(200, Math.min(st.clientWidth, st.clientHeight) - 8);
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = size * dpr; cv.height = size * dpr; cv.style.width = size + 'px'; cv.style.height = size + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const span = (ARENA.r + 3) * 2;
+  view = { s: size / span, size, ox: size / 2 - ARENA.x * (size / span), oy: size / 2 - ARENA.y * (size / span) };
+  const tl = $('#tl');
+  tl.width = tl.clientWidth * dpr; tl.height = 34 * dpr;
+  draw(); drawTimeline();
+}
+window.addEventListener('resize', resize);
+const X = (x) => view.ox + x * view.s, Y = (y) => view.oy + y * view.s, L = (d) => d * view.s;
+
+function posAt(arr, t) {
+  if (!arr || !arr.length || t < arr[0][0] - 2000) return null;
+  let lo = 0, hi = arr.length - 1;
+  if (t >= arr[hi][0]) return { x: arr[hi][1], y: arr[hi][2], h: arr[hi][3], hp: arr[hi][4], mhp: arr[hi][5], sh: arr[hi][6], age: t - arr[hi][0] };
+  if (t <= arr[0][0]) return { x: arr[0][1], y: arr[0][2], h: arr[0][3], hp: arr[0][4], mhp: arr[0][5], sh: arr[0][6], age: 0 };
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (arr[m][0] <= t) lo = m; else hi = m; }
+  const a = arr[lo], b = arr[hi];
+  const gap = b[0] - a[0];
+  const k = gap > 0 && gap < 3000 ? (t - a[0]) / gap : 0;
+  let dh = (b[3] - a[3]); if (dh > Math.PI) dh -= 2 * Math.PI; if (dh < -Math.PI) dh += 2 * Math.PI;
+  return { x: a[1] + (b[1] - a[1]) * k, y: a[2] + (b[2] - a[2]) * k, h: a[3] + dh * k, hp: a[4], mhp: a[5], sh: a[6], age: 0 };
+}
+// FFXIV heading: 0 = south(+y), pi/2 = east(+x)
+const dirVec = (h) => [Math.sin(h), Math.cos(h)];
+
+function shapePath(sh, cx, cy, h, hitDir) {
+  // returns a function that draws path in world coords
+  const r = sh.r;
+  ctx.beginPath();
+  if (sh.ct === 2 || sh.ct === 5 || sh.ct === 7) {
+    ctx.arc(X(cx), Y(cy), L(r), 0, Math.PI * 2);
+  } else if (sh.ct === 3 || sh.ct === 13) {
+    const ang = (sh.fan || (hitDir !== undefined ? 30 : 60)) * Math.PI / 180;
+    const hh = hitDir !== undefined ? hitDir : h;
+    const [dx, dy] = dirVec(hh);
+    const base = Math.atan2(dy, dx);
+    ctx.moveTo(X(cx), Y(cy));
+    ctx.arc(X(cx), Y(cy), L(r), base - ang / 2, base + ang / 2);
+    ctx.closePath();
+  } else if (sh.ct === 4 || sh.ct === 12 || sh.ct === 8) {
+    const [dx, dy] = dirVec(h);
+    const w = (sh.w || 4) / 2;
+    const px = -dy, py = dx;
+    ctx.moveTo(X(cx + px * w), Y(cy + py * w));
+    ctx.lineTo(X(cx + px * w + dx * r), Y(cy + py * w + dy * r));
+    ctx.lineTo(X(cx - px * w + dx * r), Y(cy - py * w + dy * r));
+    ctx.lineTo(X(cx - px * w), Y(cy - py * w));
+    ctx.closePath();
+  } else if (sh.ct === 10) {
+    const inner = sh.inner || Math.max(3, r * 0.3);
+    ctx.arc(X(cx), Y(cy), L(r), 0, Math.PI * 2);
+    ctx.moveTo(X(cx) + L(inner), Y(cy));
+    ctx.arc(X(cx), Y(cy), L(inner), 0, Math.PI * 2, true);
+  } else if (sh.ct === 11) {
+    const [dx, dy] = dirVec(h);
+    const w = (sh.w || 5) / 2;
+    for (const [ax, ay] of [[dx, dy], [-dy, dx]]) {
+      const px = -ay, py = ax;
+      ctx.moveTo(X(cx - ax * r + px * w), Y(cy - ay * r + py * w));
+      ctx.lineTo(X(cx + ax * r + px * w), Y(cy + ay * r + py * w));
+      ctx.lineTo(X(cx + ax * r - px * w), Y(cy + ay * r - py * w));
+      ctx.lineTo(X(cx - ax * r - px * w), Y(cy - ay * r - py * w));
+      ctx.closePath();
+    }
+  } else return false;
+  return true;
+}
+
+// ---------- draw ----------
+const isCircle = (sh) => sh.ct === 2 || sh.ct === 5 || sh.ct === 7;
+function clipArena() {
+  ctx.save();
+  ctx.beginPath(); ctx.arc(X(ARENA.x), Y(ARENA.y), L(ARENA.r + 0.3), 0, Math.PI * 2); ctx.clip();
+}
+function isDead(p, a, id, t) {
+  for (const d of a.deaths) {
+    if (d.id !== id || d.t > t) continue;
+    const arr = p.pos[id] || [];
+    const revived = arr.find((x) => x[0] > d.t + 1500 && x[0] <= t && x[4] > 0);
+    if (!revived) return true;
+  }
+  return false;
+}
+
+function draw() {
+  const size = view.size;
+  ctx.clearRect(0, 0, size, size);
+  const p = state.pulls[state.sel];
+  // arena
+  // floor: worn stone disc with a gilded rim
+  const fg = ctx.createRadialGradient(X(ARENA.x), Y(ARENA.y), L(2), X(ARENA.x), Y(ARENA.y), L(ARENA.r));
+  fg.addColorStop(0, '#3a3a40'); fg.addColorStop(0.7, '#26272d'); fg.addColorStop(1, '#17181c');
+  ctx.fillStyle = fg;
+  ctx.beginPath(); ctx.arc(X(ARENA.x), Y(ARENA.y), L(ARENA.r), 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#0c0c0e'; ctx.lineWidth = 6; ctx.stroke();
+  ctx.strokeStyle = '#8c7444'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.strokeStyle = 'rgba(243,223,170,.35)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(X(ARENA.x), Y(ARENA.y), L(ARENA.r) - 5, 0, Math.PI * 2); ctx.stroke();
+  for (const rr of [ARENA.r * 0.33, ARENA.r * 0.66]) { ctx.strokeStyle = 'rgba(255,255,255,.05)'; ctx.beginPath(); ctx.arc(X(ARENA.x), Y(ARENA.y), L(rr), 0, Math.PI * 2); ctx.stroke(); }
+  ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,255,.035)';
+  for (let k = -ARENA.r; k <= ARENA.r; k += 5) {
+    const half = Math.sqrt(Math.max(0, ARENA.r * ARENA.r - k * k));
+    ctx.beginPath(); ctx.moveTo(X(ARENA.x + k), Y(ARENA.y - half)); ctx.lineTo(X(ARENA.x + k), Y(ARENA.y + half)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(X(ARENA.x - half), Y(ARENA.y + k)); ctx.lineTo(X(ARENA.x + half), Y(ARENA.y + k)); ctx.stroke();
+  }
+  ctx.fillStyle = '#c9a96a'; ctx.font = 'bold 13px "Noto Serif JP", serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('北', X(ARENA.x), Y(ARENA.y - ARENA.r - 1.6));
+  ctx.fillText('南', X(ARENA.x), Y(ARENA.y + ARENA.r + 1.6));
+  ctx.fillText('西', X(ARENA.x - ARENA.r - 1.6), Y(ARENA.y));
+  ctx.fillText('東', X(ARENA.x + ARENA.r + 1.6), Y(ARENA.y));
+  if (!p) return;
+  const a = state.analyses[state.sel];
+  const t = state.t;
+  // waymarks
+  const WM = { 0: ['A', '#ff5c6c'], 1: ['B', '#ffd84d'], 2: ['C', '#5cb8ff'], 3: ['D', '#c58cff'], 4: ['1', '#ff5c6c'], 5: ['2', '#ffd84d'], 6: ['3', '#5cb8ff'], 7: ['4', '#c58cff'] };
+  for (const [k, w] of Object.entries(p.waymarks || {})) {
+    const [lab, col] = WM[k] || ['?', '#999'];
+    ctx.globalAlpha = 0.55; ctx.strokeStyle = col; ctx.lineWidth = 2;
+    ctx.beginPath();
+    if (+k < 4) ctx.arc(X(w.x), Y(w.y), L(1.1), 0, Math.PI * 2); else ctx.rect(X(w.x) - L(1), Y(w.y) - L(1), L(2), L(2));
+    ctx.stroke(); ctx.fillStyle = col; ctx.font = 'bold 12px sans-serif'; ctx.fillText(lab, X(w.x), Y(w.y));
+    ctx.globalAlpha = 1;
+  }
+  // telegraphs during casts
+  clipArena();
+  const casts = [];
+  for (const c of p.casts) {
+    if (c.t > t) break;
+    const end = c.t + (c.dur || 0) * 1000;
+    if (t > end + 100) continue;
+    casts.push(c);
+    const sh = DB.shapes[c.id];
+    if (!sh || !sh.r || (isCircle(sh) && sh.r >= 30) || c.x === null) continue;
+    const selfCentered = c.tgt === c.src || c.tgt === 'E0000000' || !c.tgt || c.tgt.startsWith('4');
+    if (!selfCentered) continue;
+    if (shapePath(sh, c.x, c.y, c.h)) {
+      const k = Math.min(1, (t - c.t) / Math.max(1, end - c.t));
+      ctx.fillStyle = `rgba(255,120,40,${0.10 + 0.22 * k})`; ctx.strokeStyle = `rgba(255,214,140,${0.5 + 0.4 * k})`; ctx.lineWidth = 1.5;
+      ctx.fill('evenodd'); ctx.stroke();
+    }
+  }
+  // resolved AoEs
+  for (const g of a.groups) {
+    const age = t - g.t;
+    if (age < 0) break;
+    if (age > 900) continue;
+    const sh = DB.shapes[g.id];
+    const alpha = 1 - age / 900;
+    const hits = g.hits;
+    if (sh && sh.r && !(isCircle(sh) && sh.r >= 30) && g.sx !== null) {
+      let cx = g.sx, cy = g.sy, hitDir;
+      if ((sh.ct === 2 || sh.ct === 5) && hits.length) {
+        const fromSrc = hits.every((h) => Math.hypot(h.tx - g.sx, h.ty - g.sy) <= sh.r + 1.5);
+        if (!fromSrc) { const h0 = hits.find((h) => h.idx === 0) || hits[0]; cx = h0.tx; cy = h0.ty; }
+      }
+      if ((sh.ct === 13 || sh.ct === 3) && hits.length === 1 && !sh.fan) {
+        hitDir = Math.atan2(hits[0].tx - g.sx, hits[0].ty - g.sy);
+      }
+      const isBad = DB.oopsy[g.id] && /Warn|Fail/.test(DB.oopsy[g.id].cat) && hits.some((h) => h.dmg > 0);
+      if (cx !== null && shapePath(sh, cx, cy, g.sh, hitDir)) {
+        ctx.fillStyle = isBad ? `rgba(230,50,40,${0.45 * alpha})` : `rgba(255,110,30,${0.38 * alpha})`;
+        ctx.strokeStyle = `rgba(255,226,160,${0.85 * alpha})`; ctx.lineWidth = 1.6;
+        ctx.fill('evenodd'); ctx.stroke();
+      }
+    }
+    // hit flashes
+    for (const h of hits) {
+      if (!(h.dmg > 0) || h.tx === null) continue;
+      const lethal = h.hp !== null && h.dmg >= h.hp;
+      ctx.strokeStyle = lethal ? `rgba(255,40,60,${alpha})` : `rgba(255,190,90,${alpha * 0.8})`;
+      ctx.lineWidth = lethal ? 3 : 1.5;
+      ctx.beginPath(); ctx.arc(X(h.tx), Y(h.ty), L(1.4 + age / 600), 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+  ctx.restore();
+  // tethers (shown ~6s)
+  for (const th of p.tethers) {
+    if (th.t > t) break;
+    if (t - th.t > 6000) continue;
+    const A = posAt(p.pos[th.a], t), B = posAt(p.pos[th.b], t);
+    if (!A || !B) continue;
+    ctx.strokeStyle = 'rgba(120,220,255,.8)'; ctx.lineWidth = 2; ctx.setLineDash([4, 3]);
+    ctx.beginPath(); ctx.moveTo(X(A.x), Y(A.y)); ctx.lineTo(X(B.x), Y(B.y)); ctx.stroke(); ctx.setLineDash([]);
+  }
+  // enemies (visible ones)
+  for (const [id, e] of Object.entries(p.enemies)) {
+    if (!p.pos[id] || (e.maxhp || 0) <= 1000) continue;
+    if (e.removed !== undefined && t > e.removed) continue;
+    const arr = p.pos[id];
+    if (t < arr[0][0] - 500) continue;
+    const q = posAt(arr, t);
+    if (!q) continue;
+    if (q.hp === 0) continue;
+    const big = (e.maxhp || 0) > 1e6;
+    const rr = big ? 1.8 : 0.8;
+    ctx.fillStyle = big ? 'rgba(150,40,36,.9)' : 'rgba(150,40,36,.5)';
+    ctx.beginPath(); ctx.arc(X(q.x), Y(q.y), L(rr), 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = big ? '#e2c27a' : 'rgba(226,194,122,.5)'; ctx.lineWidth = big ? 2 : 1; ctx.stroke();
+    const [dx, dy] = dirVec(q.h || 0);
+    ctx.strokeStyle = '#ffd9a0'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(X(q.x), Y(q.y)); ctx.lineTo(X(q.x + dx * rr * 1.6), Y(q.y + dy * rr * 1.6)); ctx.stroke();
+    if (big) {
+      ctx.fillStyle = '#ff9f8f'; ctx.font = 'bold 12px "Noto Sans JP", sans-serif';
+      ctx.fillText(e.name, X(q.x), Y(q.y - rr - 1));
+    }
+  }
+  // head markers
+  const marks = {};
+  for (const m of p.marks) { if (m.t > t) break; if (t - m.t < 6000) marks[m.tgt] = m; }
+  // players
+  const partyState = [];
+  for (const id of p.party) {
+    const q = posAt(p.pos[id], t);
+    const job = p.jobs[id] || '?';
+    const role = ROLE[job] || 'dps';
+    const dead = isDead(p, a, id, t);
+    partyState.push({ id, job, role, q, dead });
+    if (!q) continue;
+    const r = 0.95;
+    ctx.globalAlpha = dead ? 0.35 : 1;
+    const pg = ctx.createRadialGradient(X(q.x) - L(r) * 0.3, Y(q.y) - L(r) * 0.3, 1, X(q.x), Y(q.y), L(r));
+    pg.addColorStop(0, '#ffffff55'); pg.addColorStop(0.35, COLORS[role]); pg.addColorStop(1, '#00000088');
+    ctx.fillStyle = COLORS[role];
+    ctx.beginPath(); ctx.arc(X(q.x), Y(q.y), L(r), 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = pg; ctx.fill();
+    ctx.strokeStyle = '#0b0b0d'; ctx.lineWidth = 1.5; ctx.stroke();
+    if (state.selPlayer === id) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.stroke(); }
+    const [dx, dy] = dirVec(q.h || 0);
+    ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(X(q.x + dx * r * 0.4), Y(q.y + dy * r * 0.4)); ctx.lineTo(X(q.x + dx * r * 1.6), Y(q.y + dy * r * 1.6)); ctx.stroke();
+    // hp arc
+    if (q.mhp && !dead) {
+      const k = Math.max(0, Math.min(1, q.hp / q.mhp));
+      ctx.strokeStyle = k > 0.5 ? '#9df2b8' : k > 0.25 ? '#ffd166' : '#ff6b6b'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(X(q.x), Y(q.y), L(r) + 3, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k); ctx.stroke();
+      if (q.sh) { ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(X(q.x), Y(q.y), L(r) + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, q.sh / 100)); ctx.stroke(); }
+    }
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 10px Cinzel, sans-serif';
+    ctx.shadowColor = '#000'; ctx.shadowBlur = 3;
+    ctx.fillText(job, X(q.x), Y(q.y));
+    ctx.fillStyle = dead ? '#ff9b8f' : '#efe7d2'; ctx.font = '11px "Noto Sans JP", sans-serif';
+    ctx.fillText((dead ? '✕ ' : '') + displayName(p, id).split(' ')[0], X(q.x), Y(q.y + r + 1.2));
+    if (marks[id]) {
+      ctx.fillStyle = '#ffd84d'; ctx.font = 'bold 11px sans-serif';
+      ctx.fillText('◆' + marks[id].id.replace(/^0+/, ''), X(q.x), Y(q.y - r - 1.2));
+    }
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
+  }
+  // floating damage numbers
+  ctx.font = 'bold 11px sans-serif';
+  for (const g of a.groups) {
+    const age = t - g.t;
+    if (age < 0) break;
+    if (age > 1200) continue;
+    for (const h of g.hits) {
+      if (!(h.dmg > 0) || h.tx === null) continue;
+      const lethal = h.hp !== null && h.dmg >= h.hp;
+      ctx.fillStyle = lethal ? `rgba(255,90,100,${1 - age / 1200})` : `rgba(255,220,160,${1 - age / 1200})`;
+      ctx.fillText((h.dmg >= 1e6 ? (h.dmg / 1e6).toFixed(1) + 'M' : h.dmg.toLocaleString()), X(h.tx + 1.8), Y(h.ty - 1.5 - age / 500));
+    }
+  }
+  // HUD
+  const cur = [...p.casts].reverse().find((c) => c.t <= t && !/^(攻撃|attack)$/.test(c.name));
+  $('#mech').textContent = cur ? cur.name : '';
+  $('#boss').textContent = cur ? cur.srcName : '';
+  $('#casts').innerHTML = casts.filter((c) => c.dur > 0.5).slice(-4).map((c) => {
+    const k = Math.min(1, (t - c.t) / (c.dur * 1000));
+    return `<div class="cast">${esc(c.srcName)}: <b>${esc(c.name)}</b><div class="bar"><i style="width:${(k * 100).toFixed(0)}%"></i></div></div>`;
+  }).join('');
+  $('#time').textContent = `${fmt(t)} / ${fmt(p.end)}`;
+  renderParty(p, partyState);
+}
+
+function renderParty(p, ps) {
+  const el = $('#party');
+  if (el.childElementCount !== ps.length || el.dataset.pull !== String(state.sel) || el.dataset.anon !== String(state.anon)) {
+    el.dataset.pull = String(state.sel); el.dataset.anon = String(state.anon);
+    el.innerHTML = ps.map((s) => `<div class="pm" data-id="${s.id}"><span class="job" style="background:linear-gradient(180deg, ${COLORS[s.role]}, #111)">${s.job}</span>
+      <span><div>${esc(displayName(p, s.id))}</div><div class="hpb"><i></i></div></span><span class="hpt"></span></div>`).join('');
+    el.querySelectorAll('.pm').forEach((d) => (d.onclick = () => { state.selPlayer = state.selPlayer === d.dataset.id ? null : d.dataset.id; draw(); }));
+  }
+  ps.forEach((s, i) => {
+    const d = el.children[i];
+    const k = s.q && s.q.mhp ? Math.max(0, s.q.hp / s.q.mhp) : 0;
+    d.classList.toggle('dead', s.dead); d.classList.toggle('sel', state.selPlayer === s.id);
+    d.querySelector('.hpb i').style.width = (s.dead ? 0 : k * 100).toFixed(0) + '%';
+    d.querySelector('.hpb i').style.background = k > 0.5 ? '#3ccf7a' : k > 0.25 ? '#ffc24b' : '#ff5c6c';
+    d.querySelector('.hpt').textContent = s.dead ? '戦闘不能' : s.q && s.q.hp !== null ? s.q.hp.toLocaleString() : '';
+  });
+}
+
+// ---------- timeline ----------
+const tl = $('#tl'), tctx = tl.getContext('2d');
+function drawTimeline() {
+  const dpr = window.devicePixelRatio || 1;
+  const W = tl.width / dpr, H = 34;
+  tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  tctx.clearRect(0, 0, W, H);
+  const p = state.pulls[state.sel];
+  const tg = tctx.createLinearGradient(0, 12, 0, 22); tg.addColorStop(0, '#0b0c10'); tg.addColorStop(1, '#1c1e25');
+  tctx.fillStyle = tg; tctx.fillRect(0, 12, W, 10); tctx.strokeStyle = '#6b5a36'; tctx.strokeRect(0.5, 12.5, W - 1, 9);
+  if (!p) return;
+  const a = state.analyses[state.sel];
+  const xs = (t) => (t / p.end) * W;
+  // casts as light ticks
+  tctx.fillStyle = 'rgba(214,179,106,.28)';
+  for (const c of p.casts) if (c.dur > 1) tctx.fillRect(xs(c.t), 13, Math.max(1, xs(c.dur * 1000)), 8);
+  for (const i of a.issues) {
+    const x = xs(i.t);
+    if (i.sev === 'warn') { tctx.fillStyle = '#ffc24b'; tctx.fillRect(x - 0.5, 4, 1.5, 7); }
+    if (i.sev === 'fail') { tctx.fillStyle = '#ff4d5e'; tctx.fillRect(x - 1, 2, 2.5, 9); }
+  }
+  for (const d of a.deaths) {
+    const x = xs(d.t);
+    tctx.fillStyle = d.synthetic ? '#ff8a95' : '#fff';
+    tctx.beginPath(); tctx.moveTo(x - 4, 24); tctx.lineTo(x + 4, 24); tctx.lineTo(x, 32); tctx.closePath(); tctx.fill();
+  }
+  if (a.root) { tctx.strokeStyle = '#6ad1ff'; tctx.lineWidth = 1.5; tctx.strokeRect(xs(a.root.t) - 4, 1, 8, 32); }
+  const px = xs(state.t);
+  tctx.fillStyle = '#f3dfaa'; tctx.shadowColor = '#d6b36a'; tctx.shadowBlur = 6; tctx.fillRect(px - 1, 0, 2, H); tctx.shadowBlur = 0;
+}
+tl.addEventListener('mousedown', (e) => {
+  const p = state.pulls[state.sel]; if (!p) return;
+  const move = (ev) => {
+    const r = tl.getBoundingClientRect();
+    const t = (ev.clientX - r.left) / r.width * p.end;
+    seek(t);
+    // pick nearest death for recap
+    const a = state.analyses[state.sel];
+    const near = a.deaths.find((d) => Math.abs(d.t - t) < p.end * 0.006);
+    if (near && ev.type === 'mousedown') { state.selDeath = near; state.selPlayer = near.id; renderRecap(); }
+  };
+  move(e);
+  const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
+  window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+});
+
+// ---------- file input ----------
+$('#openBtn').onclick = () => $('#file').click();
+$('#file').onchange = (e) => { if (e.target.files[0]) loadFile(e.target.files[0]); };
+const stage = $('#stage');
+['dragover', 'dragenter'].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); }));
+document.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
+resize();
+window.__wipescope = state;
+openRoomFromHash();
+window.addEventListener('hashchange', () => location.reload());
+})();
+</script>
+</body>
+</html>
