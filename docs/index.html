@@ -157,7 +157,7 @@ details.fold > summary:hover::after, details.sub > summary:hover::after { color:
 .fold-b { padding: 4px 18px 18px; }
 details.sub { margin-top: 18px; }
 details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding: 0 0 6px; margin-bottom: 4px;
-  font-size: 12px; font-weight: 700; color: var(--dim); border-bottom: 1px solid var(--line); }
+  font-size: 12px; font-weight: 700; color: var(--dim); border-bottom: 1px solid var(--line); line-height: 1.5; }
 
 /* ---------- verdict ---------- */
 .vcat { margin: 2px 0 10px; }
@@ -173,13 +173,26 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
 .vcard li::before { content: ""; position: absolute; left: 0; top: .72em; width: 5px; height: 1px; background: var(--faint); }
 .vcard .outcome { color: var(--fail); font-weight: 700; }
 .vcard .jump { height: 22px; font-size: 11.5px; padding: 0 8px; margin-left: 10px; vertical-align: 1px; }
-.vmeta { color: var(--faint); font-size: 11.5px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
-.crow { display: grid; grid-template-columns: 44px 10px 1fr; gap: 8px; padding: 7px 0; cursor: pointer; font-size: 12.5px; }
+.vmeta { color: var(--dim); font-size: 12px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 4px; }
+.vmeta span { color: var(--faint); font-size: 11.5px; margin-right: 6px; }
+.vmeta b { font-weight: 600; font-size: 14px; color: var(--ink); margin-right: 14px; }
+.ebox { font-size: 12px; color: var(--dim); padding: 2px 0 4px; }
+.ebox .eb { color: var(--ink); margin-bottom: 6px; }
+.ebox .eb b { font-size: 14px; }
+.ebox ul { margin: 0; padding: 0; list-style: none; }
+.ebox li { position: relative; padding-left: 12px; margin-bottom: 4px; line-height: 1.55; }
+.ebox li::before { content: ""; position: absolute; left: 0; top: .75em; width: 5px; height: 1px; background: var(--faint); }
+.crow { display: grid; grid-template-columns: 40px 10px 1fr; gap: 8px; padding: 9px 0; cursor: pointer; font-size: 12.5px; line-height: 1.5; }
 .crow + .crow { border-top: 1px solid var(--line); }
 .crow:hover .c, .issue:hover span:last-child, .hitg:hover .top b { text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
 .crow .t, .issue .t, .hitg .top .t { color: var(--faint); font-size: 13px; }
 .crow .c { font-weight: 700; color: var(--ink); }
-.crow .a { color: var(--dim); }
+.crow .a { color: var(--faint); font-size: 11.5px; margin-left: 8px; }
+.crow .w { display: block; margin-top: 3px; }
+.crow .w .who-c { font-size: 12px; }
+.who-sq { display: inline-flex; align-items: center; gap: 2px; vertical-align: -3px; }
+.who-sq i { font-style: normal; width: 17px; height: 17px; line-height: 17px; text-align: center; color: #fff; font-weight: 700; font-size: 10.5px; }
+.who-sq span { margin-left: 6px; color: var(--faint); font-size: 11.5px; }
 
 /* ---------- party ---------- */
 .party { display: grid; }
@@ -2259,9 +2272,15 @@ function selectPull(i, autoplay) {
 
 // ---------- verdict / issues / recap ----------
 const roleOf = (job) => ROLE[job] || 'dps';
-function whoChips(p, who) {
-  if (who === 'all') return '<span class="who-c all">全員</span>';
+function whoChips(p, who, compact) {
+  if (who === 'all' || (compact && who && p.party && who.length >= p.party.length)) return '<span class="who-c all">全員</span>';
   if (!who || !who.length) return '<span class="note">—</span>';
+  if (compact && who.length >= 3) {
+    return `<span class="who-sq" title="${esc(who.map((id) => displayName(p, id).split(' ')[0]).join('、'))}">${who.map((id) => {
+      const job = p.jobs[id] || '?';
+      return `<i style="background:${COLORS[roleOf(job)]}">${esc(jobKana(job))}</i>`;
+    }).join('')}<span>${who.length}人</span></span>`;
+  }
   return who.map((id) => {
     const job = p.jobs[id] || '?';
     return `<span class="who-c"><i style="background:${COLORS[roleOf(job)]}" title="${esc(job)}">${esc(jobKana(job))}</i>${esc(displayName(p, id).split(' ')[0])}</span>`;
@@ -2273,21 +2292,31 @@ function renderVerdict() {
   for (const i of a.issues) counts[i.sev] = (counts[i.sev] || 0) + 1;
   const c = a.card || { who: [], cause: a.headline, facts: [] };
   const rows = [];
-  rows.push(`<div class="k">誰が</div><div class="v">${whoChips(p, c.who)}</div>`);
+  rows.push(`<div class="k">誰が</div><div class="v">${whoChips(p, c.who, Array.isArray(c.who) && c.who.length > 4)}</div>`);
   rows.push(`<div class="k">原因</div><div class="v cause">${esc(c.cause || '')}</div>`);
   if (c.ability) rows.push(`<div class="k">技</div><div class="v"><span class="abil">${esc(c.ability)}</span>${c.mech && c.mech !== c.ability ? `<span class="mech">ギミック: ${esc(c.mech)}</span>` : ''}</div>`);
   if (c.t !== undefined) rows.push(`<div class="k">時刻</div><div class="v">${fmt(c.t)}<button class="jump" data-t="${c.t}">この時点へ</button></div>`);
   if (c.facts && c.facts.length) rows.push(`<div class="k">詳細</div><div class="v"><ul>${c.facts.map((f) => `<li>${esc(anonText(p, f))}</li>`).join('')}</ul></div>`);
   if (c.related) rows.push(`<div class="k">きっかけ</div><div class="v">${whoChips(p, c.related.who)} ${esc(c.related.cause || '')}${c.related.ability ? ` <span class="abil">${esc(c.related.ability)}</span>` : ''}<button class="jump" data-t="${c.related.t}">${fmt(c.related.t)}</button></div>`);
   if (c.outcome) rows.push(`<div class="k">結末</div><div class="v outcome">${esc(c.outcome)}</div>`);
-  const chain = (a.chain || []).slice(0, 8).map((x) =>
+  const merged = [];
+  for (const x of a.chain || []) {
+    const last = merged[merged.length - 1];
+    const key = (x.cause || x.text) + '|' + (x.ability || '');
+    if (last && last.key === key && x.t - last.t <= 1500 && Array.isArray(x.who) && Array.isArray(last.who)) {
+      for (const id of x.who) if (!last.who.includes(id)) last.who.push(id);
+    } else merged.push(Object.assign({}, x, { key, who: Array.isArray(x.who) ? x.who.slice() : x.who }));
+  }
+  const chain = merged.slice(0, 8).map((x) =>
     `<div class="crow" data-t="${x.t}"><span class="t">${fmt(x.t)}</span><span class="dot d-${x.sev}"></span>
-      <span>${whoChips(p, x.who)}<span class="c">${esc(x.cause || x.text)}</span>${x.ability ? ` <span class="a">${esc(x.ability)}</span>` : ''}</span></div>`).join('');
+      <span><span class="c">${esc(x.cause || x.text)}</span>${x.ability ? `<span class="a">${esc(x.ability)}</span>` : ''}
+      <span class="w">${whoChips(p, x.who, true)}</span></span></div>`).join('');
   $('#verdictTitle').textContent = ` #${p.index}（${p.startLocal.slice(5, 16)}）`;
   $('#verdict').innerHTML = `<div class="vcat"><span class="chip ${CAT_CLASS[a.category] || 'c-unknown'}">${esc(a.categoryLabel)}</span></div>
     <div class="vcard">${rows.join('')}</div>
     ${p._fflogs ? `<div class="vmeta">データ: <a href="https://www.fflogs.com/reports/${encodeURIComponent(p._fflogs.code)}#fight=${p._fflogs.fight}" target="_blank" rel="noopener">FF Logs のレポート</a>（共有には載りません）</div>` : ''}
-    <div class="vmeta">到達: ${esc(a.lastBoss)}${a.lastMech ? ' / ' + esc(a.lastMech) : ''} · 戦闘時間 ${fmt(a.duration)} · 失敗 ${counts.fail} · 注意 ${counts.warn} · 死亡 ${counts.death}</div>
+    <div class="vmeta"><div><span>到達</span>${esc(a.lastBoss)}${a.lastMech ? ' / ' + esc(a.lastMech) : ''}</div>
+      <div><span>戦闘時間</span><b class="t">${fmt(a.duration)}</b><span>失敗</span><b class="t">${counts.fail}</b><span>注意</span><b class="t">${counts.warn}</b><span>死亡</span><b class="t">${counts.death}</b></div></div>
     ${enrageBox(a)}
     ${chain ? subFold('chain', '全滅までの流れ', chain) : ''}`;
   bindSubFolds($('#verdict'));
@@ -2297,8 +2326,8 @@ function renderVerdict() {
 // open/closed state of panels is remembered per browser
 const foldState = (() => { try { return JSON.parse(localStorage.getItem('wipescope.folds') || '{}') || {}; } catch (e) { return {}; } })();
 const saveFolds = () => { try { localStorage.setItem('wipescope.folds', JSON.stringify(foldState)); } catch (e) { /* ignore */ } };
-function subFold(key, title, body) {
-  const open = foldState[key] !== false;
+function subFold(key, title, body, defOpen = true) {
+  const open = foldState[key] === undefined ? defOpen : foldState[key] !== false;
   return `<details class="sub" data-fold="${key}"${open ? ' open' : ''}><summary>${title}</summary>${body}</details>`;
 }
 function bindSubFolds(root) {
@@ -2315,10 +2344,10 @@ document.querySelectorAll('details.fold').forEach((d) => {
 function enrageBox(a) {
   const e = a.finalBlow && a.finalBlow.enrage;
   if (!e || e.verdict === 'no' || (!e.evidence.length && !e.boss)) return '';
-  const label = e.verdict === 'enrage' ? `時間切れと判定（確度${e.score >= 5 ? '高' : '中'}）` : e.verdict === 'fail' ? '時間切れではなく、ギミック失敗による全滅技と判定' : '時間切れではないと判定';
-  const boss = e.boss ? `<div>ボス残りHP ${e.boss.pct.toFixed(1)}%（${Math.round(e.boss.hp).toLocaleString()}）${e.verdict === 'enrage' && e.shortSec ? ` · 推定 約${e.shortSec.toFixed(1)}秒分の火力不足` : ''}</div>` : '';
-  return subFold('enrage', `全滅技 ${esc(a.finalBlow.name)} の判定`, `<div style="color:var(--ink);font-size:12.5px">${label}</div>${boss}
-    <ul style="margin:4px 0 0 18px;padding:0" class="note">${e.evidence.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`);
+  const label = e.verdict === 'enrage' ? `時間切れ（確度${e.score >= 5 ? '高' : '中'}）` : e.verdict === 'fail' ? 'ギミック失敗による全滅技' : '時間切れではない';
+  const boss = e.boss ? `<div class="eb">ボス残りHP <b class="t">${e.boss.pct.toFixed(1)}%</b>（${Math.round(e.boss.hp).toLocaleString()}）${e.verdict === 'enrage' && e.shortSec ? ` · 推定 約${e.shortSec.toFixed(1)}秒分の火力不足` : ''}</div>` : '';
+  return subFold(e.verdict === 'enrage' ? 'enrage' : 'enrage-no', `全滅技「${esc(a.finalBlow.name)}」：${label}`,
+    `<div class="ebox">${boss}<ul>${e.evidence.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`, e.verdict === 'enrage');
 }
 
 function mitTag(p, m, count) {
