@@ -7,7 +7,7 @@
  * GET  /api/rooms/:room/pulls/:id      -> gzip(JSON pull)
  *
  * Storage: D1 database bound as DB (schema.sql). Free plan, no payment method needed.
- * A daily cron deletes rooms not updated for RETENTION_DAYS (default 60).
+ * Rooms are kept forever by default. Set RETENTION_DAYS > 0 to delete rooms not updated for that many days (daily cron).
  */
 
 const ID_RE = /^[A-Za-z0-9_-]{8,40}$/;
@@ -112,7 +112,8 @@ export default {
 
   // daily cleanup of old rooms
   async scheduled(_ev, env) {
-    const days = Number(env.RETENTION_DAYS || 60);
+    const days = Number(env.RETENTION_DAYS || 0);
+    if (!days || days <= 0) return; // 0 = keep forever
     const cutoff = new Date(Date.now() - days * 86400000).toISOString();
     await env.DB.batch([
       env.DB.prepare('DELETE FROM pulls WHERE room IN (SELECT room FROM rooms WHERE updated < ?)').bind(cutoff),

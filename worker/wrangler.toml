@@ -5,7 +5,8 @@ compatibility_date = "2025-01-01"
 [vars]
 # Comma-separated list of origins allowed to call the API.
 ALLOWED_ORIGINS = "https://ushi-osushi.github.io,http://localhost:8765"
-RETENTION_DAYS = "60"
+# 0 = keep shared replays forever. Set e.g. "180" to delete rooms not updated for 180 days.
+RETENTION_DAYS = "0"
 
 [[d1_databases]]
 binding = "DB"

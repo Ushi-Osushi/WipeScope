@@ -201,6 +201,7 @@ button.on, #shareBtn.on { background: linear-gradient(180deg, #46608a, #263752);
 .pm { grid-template-columns: 34px 1fr 74px; padding: 3px 6px; border: 1px solid transparent; border-radius: 3px; background: rgba(0, 0, 0, .2); }
 .pm:hover { border-color: rgba(214, 179, 106, .35); }
 .pm.sel { outline: none; border-color: var(--accent); background: var(--sel); }
+.pm .job svg { display: block; margin: 5px auto 0; filter: drop-shadow(0 1px 1px #000); }
 .pm .job { height: 24px; line-height: 24px; color: #fff; font-family: Cinzel, sans-serif; font-weight: 700; font-size: 11px;
   clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); text-shadow: 0 1px 1px #000; }
 .pm .hpb { height: 7px; background: #0b0c10; border: 1px solid #39352a; border-radius: 1px; }
@@ -1437,6 +1438,7 @@ async function pumpUploads() {
 function updateRoomBar() {
   const b = $('#roombar');
   if (!S.room) { b.classList.remove('on'); return; }
+  if (API_BASE && typeof P !== 'undefined') { updateLiveBar(); return; }
   b.classList.add('on');
   b.textContent = S.hosting
     ? `共有中: ${S.title || 'ルーム'} · ${S.uploaded} トライ${S.queue.length ? `（送信待ち ${S.queue.length}）` : ''}`
@@ -1444,8 +1446,55 @@ function updateRoomBar() {
 }
 function renderShare() {
   const el = $('#shareBody');
-  if (!S.room && !P.forceRoom) { renderLiveShare(el); return; }
-  renderRoomShare(el);
+  if (API_BASE) { renderSavedShare(el); return; }   // saved + live (same URL every time)
+  renderLiveShare(el);                             // live only (no server configured)
+}
+// With a share server: one URL per room that always opens (saved trials),
+// and while the host is online the same URL also syncs to the host's screen.
+const peerIdForRoom = (room) => 'wipescope-' + room.replace(/[^A-Za-z0-9]/g, '0');
+async function startSavedShare(title, anon, saved) {
+  if (saved) resumeRoom(saved); else await createRoom(title, anon);
+  try { await startLiveHost(S.title, S.anon, peerIdForRoom(S.room)); } catch (e) { /* saved sharing still works */ }
+  renderShare(); updateLiveBar();
+}
+function renderSavedShare(el) {
+  if (S.hosting) {
+    el.innerHTML = `<div class="note">このURLはいつでも開けます。トライはサーバーに保存され、新しいワイプも自動で追加されます。
+      あなたがこのページを開いている間は、メンバーの画面をあなたの再生位置に合わせられます。</div>
+      <div class="row"><input type="text" id="roomUrl" readonly value="${esc(roomUrl())}"><button id="copyRoom">コピー</button></div>
+      <div class="row"><button id="copyScene">今見ている場面のURLをコピー</button></div>
+      <div class="note">保存済み ${S.uploaded} トライ${S.queue.length ? ` · 送信待ち ${S.queue.length}` : ''} · 同期中のメンバー ${P.conns.length}人${S.anon ? ' · 名前を伏せて共有中' : ''}</div>
+      <div class="row"><button id="stopShare">このブラウザからの共有を止める（URLはそのまま開けます）</button></div>`;
+    $('#stopShare').onclick = () => {
+      S.hosting = false; S.queue = [];
+      try { P.peer && P.peer.destroy(); } catch (e) { /* ignore */ }
+      Object.assign(P, { peer: null, id: null, host: false, conns: [] });
+      $('#shareBtn').classList.remove('on'); renderShare(); updateRoomBar();
+    };
+  } else if (S.room) {
+    el.innerHTML = `<div class="note">共有されたトライを表示中です。このURLはいつでも開けます。</div>
+      <div class="row"><input type="text" id="roomUrl" readonly value="${esc(roomUrl())}"><button id="copyRoom">コピー</button></div>
+      <div class="row"><button id="copyScene">今見ている場面のURLをコピー</button></div>`;
+  } else {
+    const saved = lsGet('wipescope.host');
+    el.innerHTML = `<div class="note">共有を始めると、読み込んだトライとこれからのワイプがサーバーに保存され、URLを知っている人はいつでも同じリプレイを見られます。
+        あなたがページを開いている間は、全員の画面をあなたの再生位置に合わせることもできます。</div>
+      <div class="row"><input type="text" id="roomTitle" placeholder="名前（例：絶もう 固定）" value="${esc(new Date().toLocaleDateString('ja-JP'))}"></div>
+      <label class="ck"><input type="checkbox" id="roomAnon"> 名前を伏せて共有（ジョブ＋番号で表示）</label>
+      <div class="row"><button id="mkRoom">新しく共有を始める</button></div>
+      ${saved ? `<div class="row"><button id="resRoom">前回の共有「${esc(saved.title || saved.room)}」に追加する（同じURL）</button></div>
+      <div class="note">固定で1つのURLを使い続けるなら、毎回こちらを押してください。</div>` : ''}`;
+    $('#mkRoom').onclick = async () => {
+      try { await startSavedShare($('#roomTitle').value.trim(), $('#roomAnon').checked); } catch (e) { toast('共有を始められませんでした: ' + e.message); }
+    };
+    if (saved) $('#resRoom').onclick = () => startSavedShare(saved.title, saved.anon, saved).catch((e) => toast('共有を始められませんでした: ' + e.message));
+    return;
+  }
+  $('#copyRoom').onclick = () => copyText(roomUrl());
+  $('#copyScene').onclick = () => {
+    const p = state.pulls[state.sel];
+    if (p) copyText(roomUrl(`&p=${encodeURIComponent(p.startLocal)}&t=${(state.t / 1000).toFixed(1)}`));
+  };
 }
 function renderRoomShare(el) {
   if (S.room) {
@@ -1510,7 +1559,17 @@ async function openRoomFromHash() {
   const live = $('#live'); live.textContent = '共有ルーム'; live.classList.add('on');
   await syncRoom(true, hp.get('p'), hp.get('t'));
   S.pollTimer = setInterval(() => syncRoom(false), 5000);
+  joinHostQuietly(peerIdForRoom(S.room));
   return true;
+}
+// member of a saved share: follow the host's screen when the host is online (no error noise when not)
+async function joinHostQuietly(peerId) {
+  try { await loadPeerJs(); } catch (e) { return; }
+  P.member = true; P.id = peerId; P.quiet = true;
+  $('#followWrap').hidden = false;
+  P.peer = new window.Peer(undefined, peerOpts());
+  P.peer.on('open', connectToHost);
+  P.peer.on('error', () => { updateLiveBar(); clearTimeout(P.retry); P.retry = setTimeout(() => { if (!P.conn || !P.conn.open) connectToHost(); }, 15000); });
 }
 async function syncRoom(first, wantStart, wantT) {
   let ix;
@@ -1519,6 +1578,8 @@ async function syncRoom(first, wantStart, wantT) {
     return;
   }
   S.title = ix.title || '';
+  const have = new Set(state.pulls.map((p) => p.startLocal));
+  for (const x of ix.pulls) if (have.has(x.start)) S.known.add(x.id);
   const fresh = ix.pulls.filter((x) => !S.known.has(x.id));
   if (!fresh.length) { if (first) { $('#status').textContent = `${S.title} · まだトライがありません`; updateRoomBar(); } return; }
   const wasAtLatest = state.sel === state.pulls.length - 1;
@@ -1581,13 +1642,17 @@ async function pullPacket(p) {
   const clean = Object.assign({}, data); delete clean._queued; delete clean._shared; delete clean._sent;
   return { type: 'pull', index: p.index, start: p.startLocal, gz: await gzip(JSON.stringify(clean)) };
 }
-async function startLiveHost(title, anon) {
+async function startLiveHost(title, anon, fixedId) {
   await loadPeerJs();
   P.title = title; P.anon = anon; P.host = true;
-  const id = 'wipescope-' + Math.random().toString(36).slice(2, 8) + Math.random().toString(36).slice(2, 8);
+  const id = fixedId || ('wipescope-' + Math.random().toString(36).slice(2, 8) + Math.random().toString(36).slice(2, 8));
   P.peer = new window.Peer(id, peerOpts());
-  P.peer.on('open', (pid) => { P.id = pid; renderShare(); updateLiveBar(); $('#shareBtn').classList.add('on'); toast('ライブ共有を開始しました'); });
-  P.peer.on('error', (e) => { toast('ライブ共有のエラー: ' + (e.type || e.message)); });
+  P.peer.on('open', (pid) => { P.id = pid; renderShare(); updateLiveBar(); $('#shareBtn').classList.add('on'); toast(fixedId ? '共有を開始しました' : 'ライブ共有を開始しました'); });
+  P.peer.on('error', (e) => {
+    // the same fixed id may still be held for a few seconds by a previous session: retry
+    if (fixedId && e.type === 'unavailable-id') { setTimeout(() => { if (P.host && !P.id) startLiveHost(title, anon, fixedId); }, 5000); return; }
+    if (!fixedId) toast('ライブ共有のエラー: ' + (e.type || e.message));
+  });
   P.peer.on('disconnected', () => { try { P.peer.reconnect(); } catch (e) { /* ignore */ } });
   P.peer.on('connection', (conn) => {
     conn.on('open', async () => {
@@ -1621,6 +1686,13 @@ function sendView(force, only) {
 setInterval(() => sendView(false), 400);
 function updateLiveBar() {
   const b = $('#roombar');
+  if (S.room) {
+    b.classList.add('on');
+    b.textContent = S.hosting
+      ? `共有中: ${S.title || ''} · 保存 ${S.uploaded} トライ${S.queue.length ? `（送信待ち ${S.queue.length}）` : ''} · 同期中 ${P.conns.length}人`
+      : `共有: ${S.title || ''} · ${state.pulls.length} トライ · ${P.conn && P.conn.open ? 'ホストと同期中' : 'ホストはオフライン（保存済みのトライを表示）'}`;
+    return;
+  }
   if (!P.id && !P.member) return updateRoomBar();
   b.classList.add('on');
   b.textContent = P.host
@@ -1648,10 +1720,8 @@ function renderLiveShare(el) {
     <div class="row"><input type="text" id="liveTitle" placeholder="名前（例：絶もう 8日目）" value="${esc(new Date().toLocaleDateString('ja-JP'))}"></div>
     <label class="ck"><input type="checkbox" id="liveAnon"> 名前を伏せて共有（ジョブ＋番号で表示）</label>
     <div class="row"><button id="mkLive">ライブ共有を始める</button></div>
-    ${API_BASE ? '<div class="row"><button id="useRoom">保存される共有ルームを使う（サーバー）</button></div>' : ''}
     <div class="note">共有はこのページを開いている間だけ有効です。</div>`;
   $('#mkLive').onclick = async () => { try { await startLiveHost($('#liveTitle').value.trim(), $('#liveAnon').checked); renderShare(); } catch (e) { toast(e.message); } };
-  if (API_BASE) $('#useRoom').onclick = () => { P.forceRoom = true; renderRoomShare(el); };
 }
 
 // member side
@@ -1676,9 +1746,9 @@ function scheduleReconnect() { clearTimeout(P.retry); P.retry = setTimeout(() =>
 function connectToHost() {
   const conn = P.peer.connect(P.id, { reliable: true, serialization: 'binary' });
   P.conn = conn;
-  conn.on('open', () => { $('#status').textContent = 'ホストに接続しました'; updateLiveBar(); });
+  conn.on('open', () => { if (!P.quiet) $('#status').textContent = 'ホストに接続しました'; updateLiveBar(); });
   conn.on('data', onHostData);
-  conn.on('close', () => { $('#status').textContent = 'ホストとの接続が切れました（受け取ったトライはそのまま見られます）'; updateLiveBar(); scheduleReconnect(); });
+  conn.on('close', () => { if (!P.quiet) $('#status').textContent = 'ホストとの接続が切れました（受け取ったトライはそのまま見られます）'; updateLiveBar(); scheduleReconnect(); });
   conn.on('error', () => scheduleReconnect());
 }
 const seenStarts = new Set();
@@ -1687,7 +1757,7 @@ async function onHostData(msg) {
   if (!msg || !msg.type) return;
   if (msg.type === 'hello') { P.title = msg.title || ''; updateLiveBar(); return; }
   if (msg.type === 'pull') {
-    if (seenStarts.has(msg.start)) return;
+    if (seenStarts.has(msg.start) || state.pulls.some((x) => x.startLocal === msg.start)) return;
     seenStarts.add(msg.start);
     const buf = msg.gz instanceof ArrayBuffer ? msg.gz : (msg.gz.buffer ? msg.gz.buffer.slice(msg.gz.byteOffset, msg.gz.byteOffset + msg.gz.byteLength) : msg.gz);
     const p = JSON.parse(await gunzip(buf));
@@ -2005,6 +2075,36 @@ function shapePath(sh, cx, cy, h, hitDir) {
   return true;
 }
 
+// ---------- job icons (original glyphs, 24x24; not the game's official icons) ----------
+const JOB_ICON = {
+  PLD: 'M12 2L20 5V11C20 16.5 16.5 20.5 12 22C7.5 20.5 4 16.5 4 11V5Z',
+  WAR: 'M11 2h2v20h-2zM13 4c5 0 8 3 8 7c-3-2-5-2-8-2zM11 4C6 4 3 7 3 11c3-2 5-2 8-2z',
+  DRK: 'M15 3a9 9 0 1 0 6 15a7 7 0 1 1-6-15z',
+  GNB: 'M9 9C9 5 11 2 12 2s3 3 3 7v10H9zM8 20.2h8V22H8z',
+  WHM: 'M12 2c2.5 3 2.5 6 0 9c-2.5-3-2.5-6 0-9zM12 22c2.5-3 2.5-6 0-9c-2.5 3-2.5 6 0 9zM2 12c3-2.5 6-2.5 9 0c-3 2.5-6 2.5-9 0zM22 12c-3-2.5-6-2.5-9 0c3 2.5 6 2.5 9 0z',
+  SCH: 'M2 5c3-1 7-1 9.5 1v14c-2.5-2-6.5-2-9.5-1zM22 5c-3-1-7-1-9.5 1v14c2.5-2 6.5-2 9.5-1z',
+  AST: 'M12 1L14.5 9.5L23 12L14.5 14.5L12 23L9.5 14.5L1 12L9.5 9.5Z',
+  SGE: 'M12 2l3 4-3 4-3-4zM5 12l3 4-3 4-3-4zM19 12l3 4-3 4-3-4z',
+  MNK: 'M12 2a10 10 0 1 0 .01 0zM12 7a5 5 0 1 1-.01 0z',
+  DRG: 'M12 1L15.5 7.5H13V23H11V7.5H8.5Z',
+  NIN: 'M4 4L13 10.5L20 4L13.5 11L20 20L11 13.5L4 20L10.5 13Z',
+  SAM: 'M20 2L22 4L7 19L5 17ZM3 19L5 21L4 22L2 20Z',
+  RPR: 'M6 22H8L13 6H11ZM11 6C14 2 20 2 22 6C18 4.5 15 5 13 7Z',
+  VPR: 'M7 3C9 8 9 14 7 21C5 14 5 8 7 3ZM17 3C19 8 19 14 17 21C15 14 15 8 17 3Z',
+  BRD: 'M7 2C15 6 15 18 7 22l1-2c5-4 5-12 0-16zM6.5 3h1v18h-1zM8 11.4h11v1.2H8zM22 12l-4-3v6z',
+  MCH: 'M10 2h4l1 3 3-1 2 3-2 2 1 3-3 1-1 3-3-1-3 1-1-3-3-1 1-3-2-2 2-3 3 1zM12 8a4 4 0 1 0 .01 0z',
+  DNC: 'M8 2a6 6 0 1 0 .01 0zM8 5a3 3 0 1 1-.01 0zM16 10a6 6 0 1 0 .01 0zM16 13a3 3 0 1 1-.01 0z',
+  BLM: 'M12 2C15 7 19 9 19 15a7 7 0 0 1-14 0c0-3 2-5 3-6c0 3 1 4 2 4c0-4 1-7 2-11z',
+  SMN: 'M7 3h10l4 6-9 13-9-13z',
+  RDM: 'M11.2 1h1.6L13 16h-2zM7 16h10v1.6H7zM11 17.6h2V22h-2z',
+  PCT: 'M14 2L22 10L12 18L6 12ZM6 13L11 18C9 22 4 23 2 22C3 20 2 15 6 13Z',
+};
+const jobPath = {};
+const getJobPath = (job) => (JOB_ICON[job] ? (jobPath[job] = jobPath[job] || new Path2D(JOB_ICON[job])) : null);
+const jobSvg = (job) => JOB_ICON[job]
+  ? `<svg viewBox="0 0 24 24" width="14" height="14" aria-label="${job}"><path d="${JOB_ICON[job]}" fill="#fff" fill-rule="evenodd"/></svg>`
+  : `<b>${job}</b>`;
+
 // ---------- draw ----------
 const isCircle = (sh) => sh.ct === 2 || sh.ct === 5 || sh.ct === 7;
 function clipArena() {
@@ -2174,9 +2274,17 @@ function draw() {
       ctx.beginPath(); ctx.arc(X(q.x), Y(q.y), L(r) + 3, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k); ctx.stroke();
       if (q.sh) { ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(X(q.x), Y(q.y), L(r) + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, q.sh / 100)); ctx.stroke(); }
     }
-    ctx.fillStyle = '#fff'; ctx.font = 'bold 10px Cinzel, sans-serif';
     ctx.shadowColor = '#000'; ctx.shadowBlur = 3;
-    ctx.fillText(job, X(q.x), Y(q.y));
+    const jp = getJobPath(job);
+    if (jp) {
+      const sz = L(r) * 1.3, k = sz / 24;
+      ctx.save(); ctx.translate(X(q.x) - sz / 2, Y(q.y) - sz / 2); ctx.scale(k, k);
+      ctx.fillStyle = '#fff'; ctx.fill(jp, 'evenodd');
+      ctx.restore();
+    } else {
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 10px Cinzel, sans-serif';
+      ctx.fillText(job, X(q.x), Y(q.y));
+    }
     ctx.fillStyle = dead ? '#ff9b8f' : '#efe7d2'; ctx.font = '11px "Noto Sans JP", sans-serif';
     ctx.fillText((dead ? '✕ ' : '') + displayName(p, id).split(' ')[0], X(q.x), Y(q.y + r + 1.2));
     if (marks[id]) {
@@ -2216,7 +2324,7 @@ function renderParty(p, ps) {
   const el = $('#party');
   if (el.childElementCount !== ps.length || el.dataset.pull !== String(state.sel) || el.dataset.anon !== String(state.anon)) {
     el.dataset.pull = String(state.sel); el.dataset.anon = String(state.anon);
-    el.innerHTML = ps.map((s) => `<div class="pm" data-id="${s.id}"><span class="job" style="background:linear-gradient(180deg, ${COLORS[s.role]}, #111)">${s.job}</span>
+    el.innerHTML = ps.map((s) => `<div class="pm" data-id="${s.id}"><span class="job" title="${s.job}" style="background:linear-gradient(180deg, ${COLORS[s.role]}, #111)">${jobSvg(s.job)}</span>
       <span><div>${esc(displayName(p, s.id))}</div><div class="hpb"><i></i></div></span><span class="hpt"></span></div>`).join('');
     el.querySelectorAll('.pm').forEach((d) => (d.onclick = () => { state.selPlayer = state.selPlayer === d.dataset.id ? null : d.dataset.id; hitsKey = ''; draw(); }));
   }

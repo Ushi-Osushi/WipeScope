@@ -47,9 +47,13 @@ FF14 の ACT（Advanced Combat Tracker）のログから、ワイプ（全滅）
 - 接続の仲介には PeerJS の公開サーバーを使います（トライのデータそのものは、ブラウザ同士で直接やり取りされます）。
   一部の回線（厳しいファイアウォールなど）ではつながらないことがあります。
 
-### （任意）保存される共有ルーム
-ホストがいなくても後から見返せる共有が必要な場合は、共有サーバー（下の「公開・デプロイ手順」）を用意すると
-「保存される共有ルーム」が使えます。データは最後の更新から 60 日で自動削除されます。
+### いつでも開ける共有URL（共有サーバーを用意した場合）
+共有サーバー（下の「公開・デプロイ手順」）を用意すると、「共有」の動きが次のように変わります。
+
+- トライがサーバーに保存され、共有 URL は **いつでも開けます**（ホストがいなくても後から見返せます）
+- 「前回の共有に追加する」を使えば、**毎回同じ URL** に新しいトライが積み上がります。固定で 1 つの URL をブックマークしておけます
+- ホストがページを開いている間は、これまで通り全員の画面をホストの再生位置に合わせられます
+- 保存期間は無期限です（`worker/wrangler.toml` の `RETENTION_DAYS` で日数を指定すると、更新のない共有を自動で削除します）
 
 ### ログファイルを開く
 `Network_*.log` をドラッグ＆ドロップ（または「ログ」→「ログファイルを開く」）。過去のログの振り返りに。
@@ -70,7 +74,7 @@ ACT から直接ログを受け取ってワイプのたびに表示します。
 ## 公開・デプロイ手順
 
 ### 1.（任意）共有サーバー（Cloudflare Workers + D1、無料枠・クレジットカード不要）
-ライブ共有だけなら不要です。
+ライブ共有だけなら不要です。共有 URL をいつでも開けるようにするには必要です。
 Node.js 18 以上が必要です。
 
 ```
@@ -113,6 +117,7 @@ python3 -m http.server 8765 -d docs                       # http://localhost:876
 ## クレジット
 - 失敗技・回避可能技・時間切れ技の分類: [cactbot](https://github.com/OverlayPlugin/cactbot)（Apache License 2.0）の oopsyraidsy / timeline データを参考
 - 範囲の形: [xivapi/ffxiv-datamining](https://github.com/xivapi/ffxiv-datamining) のゲームデータ
+- ジョブアイコン: 本ツール用のオリジナル図案（ゲーム公式のアイコンではありません）
 - ライブ共有: [PeerJS](https://peerjs.com)（MIT License、docs/vendor に同梱）
 - フォント: Cinzel / Noto Sans JP / Noto Serif JP（SIL Open Font License, Google Fonts）
 - FINAL FANTASY XIV © SQUARE ENIX CO., LTD. All Rights Reserved. 本ツールはスクウェア・エニックスとは関係のない非公式ツールです。公式の画像・アイコン・ロゴは使用していません。
