@@ -22,4 +22,6 @@ api = sys.argv[sys.argv.index('--api') + 1] if '--api' in sys.argv else cfg.get(
 html = html.replace("/*API*/''", json.dumps(api))
 out = root / (sys.argv[sys.argv.index('--out') + 1] if '--out' in sys.argv else 'docs/index.html')
 out.write_text(html, encoding='utf-8')
+# all-content AoE shapes are served next to the page and loaded at startup
+(out.parent / 'shapes.json').write_text((root / 'data' / 'shapes.json').read_text(encoding='utf-8'), encoding='utf-8')
 print(out, len(html), 'api=' + api)

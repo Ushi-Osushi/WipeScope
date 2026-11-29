@@ -261,6 +261,18 @@ function analyzeAll() {
   renderPullList();
 }
 
+// AoE shapes for every enemy action in the game (data/shapes.json, generated from game data by tools/gen_shapes.py).
+// Loaded separately because it is large; content-specific entries already in DB.shapes take priority.
+fetch('shapes.json').then((r) => (r.ok ? r.json() : {})).then((all) => {
+  let added = 0;
+  for (const [k, v] of Object.entries(all)) {
+    if (DB.shapes[k]) continue;
+    DB.shapes[k] = { ct: v[0], r: v[1], w: v[2], fan: v[3] || null };
+    added++;
+  }
+  if (added && state.pulls.length) { const sel = state.sel; analyzeAll(); if (sel >= 0) selectPull(sel, false); }
+}).catch(() => { /* offline without a cached copy: only the built-in shapes are drawn */ });
+
 // ---------- live (OverlayPlugin) ----------
 function startLive() {
   const live = $('#live');
