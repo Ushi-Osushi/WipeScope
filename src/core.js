@@ -634,6 +634,11 @@
         set('gimmick', '頭割りの人数不足の疑い', `普段 ${st2.nMedian}人 → 今回 ${n}人`);
       } else if (st2 && st2.median && st2.count >= 4 && blowEv.dmg > st2.median * 1.3) {
         set('mit', '軽減不足の疑い', `被ダメが普段（${Math.round(st2.median).toLocaleString()}）より ${Math.round((blowEv.dmg / st2.median - 1) * 100)}% 多い`);
+      } else if (mhp && hpBefore !== null && blowEv.dmg < mhp * 0.98 && ratio < 0.95) {
+        // ordinary damage that a full-HP player would have survived: the HP had not been topped up
+        set('heal', 'ヒール不足（HPが満タンなら耐えられた）', `被弾前HP ${pct(ratio)}`,
+          `ダメージ ${blowEv.dmg.toLocaleString()}（最大HPの${pct(blowEv.dmg / mhp)}）`,
+          st2 && st2.median && st2.count >= 4 ? `この技の普段の被ダメ ${Math.round(st2.median).toLocaleString()}` : '');
       } else if (ratio < 0.6) {
         set('heal', 'ヒール不足（HPが低い状態で被弾）', `被弾前HP ${pct(ratio)}`);
       } else {
@@ -649,6 +654,40 @@
           .map((e) => { const m = mitsAt(pull, d.id, e.t); return { t: e.t, name: e.name, dmg: e.dmg, hp: e.hp, mhp: e.mhp, mit: m.player.map((x) => ({ name: x.name, kind: x.kind, src: x.src })), boss: m.boss.map((x) => ({ name: x.name, kind: 'boss', src: x.src })) }; }),
         mech: (lastCastBefore(d.t) || {}).name || '', boss: phaseAt(d.t),
       });
+    }
+    // ---- knock-on deaths: a death caused by someone else having died first ----
+    // e.g. a stack taken by fewer people because a member was already dead, a heal check after the healer died,
+    // or a tank buster landing on a non-tank because the tank was dead. These point back to the earlier death.
+    const real = deathReports.filter((r) => !r.synthetic);
+    const raisedAt = (r) => { const s = (pull.pos[r.id] || []).find((x) => x[0] > r.t + 2000 && x[4] > 0); return s ? s[0] : Infinity; };
+    for (const r of real) r.raisedAt = raisedAt(r);
+    const deadAt = (t, except) => real.filter((r) => r.id !== except && r.t <= t - 300 && r.raisedAt > t);
+    const ROLE_JA = { tank: 'タンク', healer: 'ヒーラー', dps: 'DPS' };
+    for (const r of real) {
+      if (!r.blow) continue;
+      const t = r.blow.t || r.t;
+      const dead = deadAt(t, r.id);
+      if (!dead.length) continue;
+      const st2 = stats ? stats[r.blow.id] : null;
+      const n = r.blow.hits || 0;
+      const o = oopsy[r.blow.id];
+      const need = o && o.cat === 'stack' ? o.need : (st2 && st2.nMedian >= 2 ? st2.nMedian : 0);
+      let by = null, why = '';
+      if (need && n < need && dead.length >= need - n
+        && /頭割り|耐えられない|最大HPを超える|ギミックで被弾|軽減不足/.test(r.cause)) {
+        by = dead[0]; why = `普段${need}人で受ける攻撃を${n}人で受けた（先に${dead.length}人が死亡していた）`;
+      } else if (r.cls === 'heal' && dead.some((x) => role(x.id) === 'healer')) {
+        by = dead.find((x) => role(x.id) === 'healer'); why = `ヒーラーの${by.name}が先に死亡していた`;
+      } else if (role(r.id) !== 'tank' && st2 && st2.tankRatio >= 0.8 && dead.some((x) => role(x.id) === 'tank')) {
+        by = dead.find((x) => role(x.id) === 'tank'); why = `タンクの${by.name}が先に死亡していて、普段はタンクが受ける攻撃を受けた`;
+      }
+      if (!by) continue;
+      r.causedBy = { t: by.t, id: by.id, name: by.name, cause: by.cause, ability: by.ability, role: ROLE_JA[role(by.id)] };
+      r.knockOn = true;
+      // the head-count facts are replaced by the explanation; keep the rest (HP before the hit, etc.)
+      r.facts = [why, why.includes(by.name) ? '' : `${r.causedBy.name}の死亡（${fmt(by.t)}）の影響`].filter(Boolean).concat(r.facts.filter((f) => !/人で受けた|普段 ?\d+人|が先に死亡/.test(f)));
+      r.cause = `巻き込まれ：${r.cause.replace(/（.*）$/, '')}`;
+      r.reason = (r.ability ? `${r.ability}: ` : '') + r.cause + `（${r.facts.join('、')}）`;
     }
     for (const r of deathReports) {
       if (!r.synthetic) add({ t: r.t, sev: 'death', type: r.cls, who: [r.id], ability: r.ability, cause: r.cause, facts: r.facts, text: `${r.name} 死亡: ${r.reason}`, death: r });
@@ -687,7 +726,21 @@
       const wipeT = fb ? fb.t : pull.end;
       chain = merged.filter((i) => (i.sev === 'fail' || i.sev === 'death') && i.t >= wipeT - 30000 && i.t <= wipeT + 500);
       if (!chain.length && firstDeath) chain = merged.filter((i) => i.sev === 'death' || i.sev === 'fail').slice(0, 3);
-      root = chain[0] || null;
+      root = chain.find((i) => !(i.death && i.death.knockOn)) || chain[0] || null;
+      // a knock-on death points back to the death that set it off, even if that was long before the wipe
+      const seen = new Set();
+      while (root && root.death && root.death.causedBy && !seen.has(root)) {
+        seen.add(root);
+        const c = root.death.causedBy;
+        const prev = merged.find((i) => i.sev === 'death' && i.who && i.who[0] === c.id && Math.abs(i.t - c.t) < 50);
+        if (!prev) break;
+        if (!chain.includes(prev)) chain.unshift(prev);
+        root = prev;
+      }
+      // the earliest independent problem in the chain is the cause
+      const firstIndep = chain.find((i) => !(i.death && i.death.knockOn));
+      if (firstIndep && root && firstIndep.t < root.t) root = firstIndep;
+      chain.sort((a, b) => a.t - b.t);
       if (root) {
         category = root.sev === 'fail' ? 'gimmick' : (root.death ? root.death.cls : 'unknown');
         headline = root.sev === 'fail' ? `${root.text}` : `${root.text}`;
@@ -715,7 +768,12 @@
         facts: (root.facts || []).slice(), outcome: fb && root.t < fb.t - 1000 ? `${fmt(fb.t)} ${fb.name} で全滅` : '' };
       if (root.death) {
         const dd = root.death;
-        if (dd.blow && dd.blow.dmg) card.facts.unshift(`ダメージ ${dd.blow.dmg.toLocaleString()}${dd.mhp ? `（最大HP ${dd.mhp.toLocaleString()}）` : ''}`);
+        if (dd.blow && dd.blow.dmg && !card.facts.some((f) => f.startsWith('ダメージ'))) card.facts.unshift(`ダメージ ${dd.blow.dmg.toLocaleString()}${dd.mhp ? `（最大HP ${dd.mhp.toLocaleString()}）` : ''}`);
+        const caught = deathReports.filter((x) => x.knockOn && x.causedBy && x.causedBy.id === dd.id);
+        if (caught.length) {
+          card.facts.push(`この死亡の影響で ${caught.map((x) => x.name).join('、')} も死亡`);
+          card.knockOn = caught.map((x) => ({ t: x.t, who: [x.id], cause: x.cause, ability: x.ability }));
+        }
       }
     } else if (fb) card = { who: 'all', cause: '全滅', ability: fb.name, t: fb.t, facts: [] };
     else card = { who: [], cause: '原因を特定できませんでした', facts: ['途中リセットの可能性'] };
