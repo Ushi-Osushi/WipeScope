@@ -1326,9 +1326,21 @@ document.querySelectorAll('#hitFilters button').forEach((b) => (b.onclick = () =
 // the user scrolling the list pauses auto-follow for a few seconds
 ['wheel', 'touchmove', 'pointerdown'].forEach((ev) => $('#hits').addEventListener(ev, () => { hitsUserScrollUntil = performance.now() + 5000; }, { passive: true }));
 $('#hitsFollow').onchange = () => { hitsUserScrollUntil = 0; updateHitsNow(true); };
+// The same attack landing at the same moment in several places (two 4-person stacks, a circle on every player)
+// is one mechanic: show it as one entry. The analysis still sees each instance separately.
+function mergeSameMoment(groups) {
+  const out = [];
+  for (const g of groups) {
+    let m = null;
+    for (let k = out.length - 1; k >= 0 && g.t - out[k].t <= 1000; k--) if (out[k].name === g.name) { m = out[k]; break; }
+    if (m) { m.hits = m.hits.concat(g.hits); m.parts++; }
+    else out.push({ t: g.t, id: g.id, name: g.name, src: g.src, hits: g.hits.slice(), parts: 1 });
+  }
+  return out;
+}
 function hitGroupsFor(a) {
-  const groups = a.groups.filter((g) => g.hits.some((h) => h.dmg > 0) && (hitFilter === 'sel' || !/^(攻撃|attack)$/.test(g.name)));
-  if (hitFilter === 'raid') return groups.filter((g) => g.hits.filter((h) => h.dmg > 0).length >= 5);
+  const groups = mergeSameMoment(a.groups.filter((g) => g.hits.some((h) => h.dmg > 0) && (hitFilter === 'sel' || !/^(攻撃|attack)$/.test(g.name))));
+  if (hitFilter === 'raid') return groups.filter((g) => new Set(g.hits.filter((h) => h.dmg > 0).map((h) => h.tgt)).size >= 5);
   if (hitFilter === 'sel') { const who = state.selPlayer; return who ? groups.filter((g) => g.hits.some((h) => h.tgt === who && h.dmg > 0)) : []; }
   return groups;
 }
@@ -1351,10 +1363,13 @@ function renderHits(force) {
       const hits = g.hits.filter((h) => h.dmg > 0 && (hitFilter !== 'sel' || h.tgt === state.selPlayer));
       const mm = hits.map((h) => ({ h, m: WS.mitsAt(p, h.tgt, g.t) }));
       const boss = mm.length ? mm[0].m.boss : [];
-      const count = {};
-      for (const x of mm) for (const n of new Set(x.m.player.map((y) => y.name))) count[n] = (count[n] || 0) + 1;
+      // how many of the people hit had each mitigation (a person hit twice counts once)
+      const count = {}, people = new Set(hits.map((h) => h.tgt));
+      for (const n of new Set(mm.flatMap((x) => x.m.player.map((y) => y.name)))) {
+        count[n] = new Set(mm.filter((x) => x.m.player.some((y) => y.name === n)).map((x) => x.h.tgt)).size;
+      }
       const partyTags = Object.entries(count).filter(([n]) => WS.MIT_INFO[n] !== 'self')
-        .sort((x, y) => y[1] - x[1]).map(([n, c]) => mitTag(p, { name: n, kind: WS.MIT_INFO[n] }, hits.length > 1 ? `${c}/${hits.length}` : 0)).join('');
+        .sort((x, y) => y[1] - x[1]).map(([n, c]) => mitTag(p, { name: n, kind: WS.MIT_INFO[n] }, people.size > 1 ? `${c}/${people.size}` : 0)).join('');
       const bossTags = boss.map((m) => mitTag(p, Object.assign({}, m, { kind: 'boss' }))).join('');
       const rows = mm.map(({ h, m }) => {
         const leth = h.hp !== null && h.dmg >= h.hp;
@@ -1363,7 +1378,7 @@ function renderHits(force) {
         return `<span>${esc(displayName(p, h.tgt).split(' ')[0])}</span><span class="d${leth ? ' leth' : ''}" title="被弾前HP ${hpPct}">${h.dmg >= 1e6 ? (h.dmg / 1e6).toFixed(1) + 'M' : h.dmg.toLocaleString()}</span><span>${self.map((x) => mitTag(p, x)).join('') || (leth ? '<span class="note">戦闘不能</span>' : '')}</span>`;
       }).join('');
       return `<div class="hitg" data-t="${g.t}">
-        <div class="top"><span class="t">${fmt(g.t)}</span><b>${esc(g.name)}</b><span class="n">${hits.length}人</span></div>
+        <div class="top"><span class="t">${fmt(g.t)}</span><b>${esc(g.name)}</b><span class="n">${new Set(hits.map((h) => h.tgt)).size}人${g.parts > 1 ? `（${g.parts}発）` : ''}</span></div>
         <div class="mts">${bossTags}${partyTags || (bossTags ? '' : '<span class="mt mk-none">軽減なし</span>')}</div>
         <div class="who">${rows}</div></div>`;
     }).join('');
