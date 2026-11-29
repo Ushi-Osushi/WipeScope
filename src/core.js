@@ -81,7 +81,7 @@
     if (pull.names) for (const [id, e] of Object.entries(pull.enemies)) if (pull.names[id] !== undefined) pull.names[id] = e.name;
     const en = (id, fb) => (pull.enemies[id] ? pull.enemies[id].name : fb);
     // an action with no name that one enemy uses on one player every ~3 s is its auto-attack
-    // (one target per swing, a steady 2-4 s rhythm, aimed at the top-enmity player: mostly the tanks, or the same person in a row)
+    // (a steady 2-4 s rhythm, aimed at the top-enmity player: mostly the tanks, or the same person in a row; one or several targets per swing)
     const unnamed = {};
     for (const e of pull.events) {
       const n0 = e.name0 === undefined ? e.name : e.name0;
@@ -89,15 +89,20 @@
     }
     const autoKeys = new Set();
     for (const [k, evs] of Object.entries(unnamed)) {
+      // a swing may hit several players (cleaving / AoE auto-attacks): group hits within 300 ms into one swing
       const sw = [];
-      for (const e of evs.slice().sort((x, y) => x.t - y.t)) if (!sw.length || e.t - sw[sw.length - 1].t > 300) sw.push(e);
-      if (sw.length < 3 || sw.length < evs.length * 0.9) continue;
-      const gaps = sw.slice(1).map((e, i) => e.t - sw[i].t).filter((g) => g < 10000).sort((x, y) => x - y);
+      for (const e of evs.slice().sort((x, y) => x.t - y.t)) {
+        const last = sw[sw.length - 1];
+        if (last && e.t - last.t <= 300) last.tg.add(e.tgt); else sw.push({ t: e.t, main: e.tgt, tg: new Set([e.tgt]) });
+      }
+      if (sw.length < 3) continue;
+      const gaps = sw.slice(1).map((x, i) => x.t - sw[i].t).filter((g) => g < 10000).sort((x, y) => x - y);
       const med = gaps[Math.floor(gaps.length / 2)];
       if (gaps.length < 2 || med < 2000 || med > 4000) continue;
-      const onTank = sw.filter((e) => ROLE[pull.jobs[e.tgt]] === 'tank').length / sw.length;
-      const sameRun = sw.slice(1).filter((e, i) => e.tgt === sw[i].tgt).length / (sw.length - 1);
-      if (onTank >= 0.5 || sameRun >= 0.7) autoKeys.add(k);
+      // the top-enmity player is in every swing: mostly a tank, or the same person swing after swing
+      const onTank = sw.filter((x) => [...x.tg].some((id) => ROLE[pull.jobs[id]] === 'tank')).length / sw.length;
+      const keep = sw.slice(1).filter((x, i) => [...x.tg].some((id) => sw[i].tg.has(id))).length / (sw.length - 1);
+      if (onTank >= 0.5 || keep >= 0.7) autoKeys.add(k);
     }
     for (const e of pull.events) {
       if (e.name0 === undefined) e.name0 = e.name;
