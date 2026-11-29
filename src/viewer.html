@@ -33,7 +33,7 @@
       <div class="drop" id="drop">
         <strong>ACT のログファイルをドロップ</strong>
         <div><code>%APPDATA%\Advanced Combat Tracker\FFXIVLogs\Network_*.log</code></div>
-        <div id="watchHint" class="note" hidden>左上の「ログ」→「フォルダを選んで監視」で <b>FFXIVLogs フォルダ</b>を指定すると、<br>プレイ中のログを監視して、ワイプのたびに自動で表示します（PC の Chrome / Edge）。</div>
+        <div class="note">プレイ中にリアルタイムで見るときは、左上の「ログ」→「ACT に接続」を使います。<br>ACT の OverlayPlugin WSServer を「Start」にしておくと、ワイプのたびに自動で表示します。</div>
         <div class="note">ログはこのブラウザの中で解析し、外部には送信しません。<br>
           OverlayPlugin のオーバーレイで開いた場合も、ワイプのたびに解析・再生します。</div>
       </div>
@@ -80,8 +80,15 @@
 <div id="srcPanel" class="pop">
   <h3>ログの読み込み</h3>
   <div class="grp">
-    <div class="lbl">リアルタイムで見る（ACT のログフォルダを監視）</div>
-    <div class="row"><button id="watchBtn" class="primary" hidden>フォルダを選んで監視</button><button id="resumeBtn" hidden></button></div>
+    <div class="lbl">リアルタイムで見る（ACT と直接つなぐ）</div>
+    <div class="row"><button id="actBtn" class="primary">ACT に接続</button><span id="actState" class="note"></span></div>
+    <div class="note">ACT の「Plugins」→「OverlayPlugin WSServer」で「Start」を押してから接続します。ログファイルを経由しないので、ワイプしてすぐに表示されます。初回はブラウザが「ローカル ネットワーク上のデバイスへのアクセス」を確認するので「許可」を選んでください。</div>
+    <details class="sub"><summary>接続先</summary><div class="row"><input type="text" id="actUrl" spellcheck="false"></div>
+      <div class="note">WSServer の画面に表示される URL と同じにします（通常は ws://127.0.0.1:10501/ws）</div></details>
+  </div>
+  <div class="grp">
+    <div class="lbl">ACT のログフォルダを監視</div>
+    <div class="row"><button id="watchBtn" hidden>フォルダを選んで監視</button><button id="resumeBtn" hidden></button></div>
     <div id="noWatch" class="note" hidden>フォルダの監視は PC の Chrome / Edge で使えます。</div>
     <div id="logWrap" hidden>
       <div class="row"><select id="logSel" title="監視するログファイル"></select></div>
@@ -280,7 +287,114 @@ function startLive() {
   s.onerror = () => { live.textContent = 'ライブ接続失敗'; };
   document.head.appendChild(s);
 }
-if (window.OverlayPluginApi || /OVERLAY_WS=/.test(location.search)) startLive();
+if (window.OverlayPluginApi) startLive();
+
+// ---------- direct connection to ACT (OverlayPlugin WSServer) ----------
+// Lines arrive the moment ACT reads them, so nothing depends on Windows updating the log file's size.
+// Lines from before we connected are missing, so zone / party / jobs are filled in from OverlayPlugin's state.
+const ACT = { ws: null, parser: null, want: false, retry: null, connected: false, tries: 0, gotZone: false, lines: 0 };
+const ACT_DEFAULT = 'ws://127.0.0.1:10501/ws';
+function actUrl() {
+  const q = new URLSearchParams(location.search).get('OVERLAY_WS');
+  if (q) return q;
+  try { return localStorage.getItem('wipescope.actUrl') || ACT_DEFAULT; } catch (e) { return ACT_DEFAULT; }
+}
+function netTime(d) {
+  const p = (n, w = 2) => String(n).padStart(w, '0');
+  const o = -d.getTimezoneOffset();
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}0000`
+    + `${o >= 0 ? '+' : '-'}${p(Math.floor(Math.abs(o) / 60))}:${p(Math.abs(o) % 60)}`;
+}
+const hexId = (n) => (typeof n === 'number' ? n.toString(16) : String(n)).toUpperCase().padStart(8, '0');
+function actSynth(kind, data) {
+  const ts = netTime(new Date());
+  const P = ACT.parser;
+  if (kind === 'zone') {
+    if (ACT.gotZone) return;
+    ACT.gotZone = true;
+    P.feed(`01|${ts}|${(data.zoneID || 0).toString(16).toUpperCase()}|${data.zoneName || ''}|`);
+  } else if (kind === 'players') {
+    for (const c of data) {
+      if (!c || !c.job) continue;
+      P.feed(`03|${ts}|${hexId(c.id)}|${c.name}|${Number(c.job).toString(16).toUpperCase()}|0|0000|||||||||||||`);
+    }
+    const party = data.filter((c) => c.inParty).map((c) => hexId(c.id));
+    if (party.length) P.feed(`11|${ts}|${party.length}|${party.join('|')}|`);
+  }
+}
+function actStatus(text, on) {
+  $('#actState').textContent = text;
+  const live = $('#live');
+  live.textContent = on ? 'ACT 接続中' : ACT.want ? 'ACT 再接続中' : 'オフライン';
+  live.classList.toggle('on', !!on);
+  $('#actBtn').textContent = ACT.want ? '切断' : 'ACT に接続';
+  $('#actBtn').classList.toggle('primary', !ACT.want);
+}
+function actConnect() {
+  clearTimeout(ACT.retry);
+  ACT.want = true;
+  try { localStorage.setItem('wipescope.act', '1'); } catch (e) { /* ignore */ }
+  if (W.dir) { stopWatch(); W.dir = null; renderLogSelect(); }    // one source at a time, or every pull would appear twice
+  if (!ACT.parser) ACT.parser = makeParser(onWatchedPull);
+  actStatus('接続中…', false);
+  let ws;
+  try { ws = new WebSocket(actUrl()); } catch (e) { actStatus('接続先の URL が正しくありません', false); ACT.want = false; return; }
+  ACT.ws = ws;
+  ws.onopen = () => {
+    ACT.connected = true; ACT.tries = 0;
+    ws.send(JSON.stringify({ call: 'subscribe', events: ['LogLine', 'ChangeZone', 'PartyChanged'] }));
+    ws.send(JSON.stringify({ call: 'getCombatants', rseq: 'ws-combatants' }));
+    $('#drop').classList.add('hide');
+    actStatus('接続しました。ワイプすると自動で表示します', true);
+    $('#status').textContent = `${state.pulls.length} トライ · ACT からログを受信中`;
+    // no zone event within 3 s (older OverlayPlugin): start tracking pulls anyway
+    setTimeout(() => { if (ACT.ws === ws && !ACT.gotZone) actSynth('zone', {}); }, 3000);
+  };
+  ws.onmessage = (ev) => {
+    let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+    if (m.rseq === 'ws-combatants' && Array.isArray(m.combatants)) {
+      const pcs = m.combatants.filter((c) => c.ID >= 0x10000000 && c.ID < 0x20000000);
+      actSynth('players', pcs.map((c) => ({ id: c.ID, name: c.Name, job: c.Job, inParty: c.PartyType === 1 || (c.PartyType === undefined && pcs.length <= 8) })));
+      return;
+    }
+    if (m.type === 'LogLine' && m.rawLine) {
+      if (m.rawLine.startsWith('01|')) ACT.gotZone = true;
+      ACT.parser.feed(m.rawLine);
+      if (++ACT.lines % 200 === 0) {
+        const cur = ACT.parser.cur;
+        $('#status').textContent = `${state.pulls.length} トライ · ` + (cur ? '戦闘中' : '次のワイプを待機中') + '（ACT 接続）';
+      }
+    } else if (m.type === 'ChangeZone') actSynth('zone', m);
+    else if (m.type === 'PartyChanged' && Array.isArray(m.party)) {
+      actSynth('players', m.party.map((c) => ({ id: parseInt(c.id, 16) || c.id, name: c.name, job: c.job, inParty: c.inParty })));
+    }
+  };
+  ws.onclose = () => {
+    const was = ACT.connected; ACT.connected = false;
+    if (ACT.ws !== ws || !ACT.want) return;
+    ACT.tries++;
+    actStatus(was ? '切断されました。再接続しています…'
+      : 'ACT に接続できません。ACT が起動していて、OverlayPlugin WSServer が「Start」になっているか確認してください（自動で再試行します）', false);
+    ACT.retry = setTimeout(actConnect, Math.min(10000, 2000 * ACT.tries));
+  };
+}
+function actDisconnect() {
+  ACT.want = false; clearTimeout(ACT.retry);
+  try { localStorage.removeItem('wipescope.act'); } catch (e) { /* ignore */ }
+  if (ACT.ws) { const ws = ACT.ws; ACT.ws = null; ws.close(); }
+  ACT.connected = false;
+  actStatus('', false);
+}
+$('#actUrl').value = actUrl();
+$('#actUrl').onchange = (e) => {
+  try { localStorage.setItem('wipescope.actUrl', e.target.value.trim() || ACT_DEFAULT); } catch (er) { /* ignore */ }
+  if (ACT.want) { actDisconnect(); actConnect(); }
+};
+$('#actBtn').onclick = () => (ACT.want ? actDisconnect() : actConnect());
+// reconnect automatically when the page is reopened (unless viewing a shared link)
+try {
+  if (!location.hash && (localStorage.getItem('wipescope.act') === '1' || /OVERLAY_WS=/.test(location.search)) && !window.OverlayPluginApi) setTimeout(actConnect, 0);
+} catch (e) { /* ignore */ }
 
 function toast(msg, onClick) {
   const t = $('#toast'); t.textContent = msg; t.style.display = 'block';
@@ -399,7 +513,8 @@ function switchLog(name) {
 async function startWatch(dir) {
   stopWatch();
   resetAll(); renderPullList();
-  W.dir = dir; W.parser = makeParser(onWatchedPull); W.ticks = 0; W.fh = null; W.name = '';
+  if (ACT.want) actDisconnect();
+  W.dir = dir; W.parser = makeParser(onWatchedPull); W.ticks = 0; W.fh = null; W.name = ''; W.lastGrow = Date.now(); W.readErrors = 0;
   W.autoNewest = $('#autoNewest').checked;
   $('#drop').classList.add('hide');
   const live = $('#live'); live.textContent = 'リアルタイム監視中'; live.title = dir.name; live.classList.add('on');
@@ -428,15 +543,29 @@ async function pollOnce() {
       }
       renderLogSelect();
     }
-    if (W.fh) await readNew(await W.fh.getFile(), false);
+    if (W.fh) {
+      // a fresh handle each time, and a few quick retries: ACT may be writing at the same moment
+      let ok = false, err = null;
+      for (let k = 0; k < 4 && !ok; k++) {
+        try {
+          const fh = await W.dir.getFileHandle(W.name).catch(() => W.fh);
+          await readNew(await fh.getFile(), false);
+          ok = true;
+        } catch (e) { err = e; if (e.name !== 'NotReadableError') throw e; await new Promise((r) => setTimeout(r, 120)); }
+      }
+      W.readErrors = ok ? 0 : (W.readErrors || 0) + 1;
+      if (W.offset !== W.lastOffset) { W.lastOffset = W.offset; W.lastGrow = Date.now(); }
+      if (!ok && W.readErrors < 5) return;
+      void err;
+    }
     const cur = W.parser && W.parser.cur;
     const last = cur && cur.events.length ? cur.events[cur.events.length - 1].t : 0;
-    $('#status').textContent = W.fh
-      ? `${state.pulls.length} トライ` + (cur ? ` · 戦闘中 ${fmt(last)}` : ' · 次のワイプを待機中')
-      : 'Network_*.log を待っています（ACT がログを書き始めると自動で読み込みます）';
+    const stale = W.fh && (W.readErrors >= 5 || Date.now() - (W.lastGrow || Date.now()) > 90000);
+    $('#status').textContent = !W.fh ? 'Network_*.log を待っています（ACT がログを書き始めると自動で読み込みます）'
+      : stale ? 'ログファイルの更新が読み取れません。ログメニューの「ACT に接続」を使ってください'
+      : `${state.pulls.length} トライ` + (cur ? ` · 戦闘中 ${fmt(last)}` : ' · 次のワイプを待機中');
   } catch (e) {
-    // ACT may be writing at the same moment: just retry on the next tick
-    if (e.name !== 'NotReadableError') $('#status').textContent = `ログの読み込みに失敗: ${e.message}`;
+    $('#status').textContent = `ログの読み込みに失敗: ${e.message}`;
   }
 }
 async function pickFolder() {
@@ -449,7 +578,7 @@ async function pickFolder() {
 }
 (async () => {
   if (!('showDirectoryPicker' in window)) { $('#noWatch').hidden = false; return; }
-  $('#watchBtn').hidden = false; $('#existingWrap').hidden = false; $('#watchHint').hidden = false;
+  $('#watchBtn').hidden = false; $('#existingWrap').hidden = false;
   $('#watchBtn').onclick = pickFolder;
   let pref = {};
   try { pref = JSON.parse(localStorage.getItem('wipescope.watchPrefs') || '{}') || {}; } catch (e) { pref = {}; }
