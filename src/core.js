@@ -49,6 +49,45 @@
     'Superbolide', 'Hallowed Ground', "Arm's Length", 'Exaltation', 'Aquaveil', 'Taurochole', 'Krasis']);
   const MITIGATION = new Set(Object.keys(MIT_INFO));
   const ENEMY_SIDE_MIT = new Set(Object.keys(MIT_INFO).filter((n) => MIT_INFO[n] === 'boss'));
+  // status IDs of the mitigations above, so they are recognised whatever language ACT writes the log in
+  let MIT_IDS = new Set();
+  let ENEMY_MIT_IDS = new Set();
+  // Japanese names by game ID (data/names.json), loaded only when a pull needs them
+  const L10N = { a: null, s: null, n: null, ne: null };
+  function configure(o) {
+    if (o.mitIds) { MIT_IDS = new Set(o.mitIds.all); ENEMY_MIT_IDS = new Set(o.mitIds.boss); }
+    if (o.names) Object.assign(L10N, o.names);
+  }
+  const normHex = (id) => { const v = parseInt(id, 16); return isNaN(v) ? String(id) : v.toString(16).toUpperCase(); };
+  const isLatin = (x) => typeof x === 'string' && /[A-Za-z]/.test(x) && !/[\u3040-\u30ff\u4e00-\u9fff]/.test(x);
+  const actionJa = (id, name) => (L10N.a && L10N.a[normHex(id)]) || (/^unknown_/i.test(name || '') ? `技 ${normHex(id)}` : name);
+  const statusJa = (id, name) => (L10N.s && L10N.s[normHex(id)]) || (/^unknown_/i.test(name || '') ? `効果 ${normHex(id)}` : name);
+  const npcJa = (e) => (L10N.n && e.nid && L10N.n[e.nid]) || (L10N.ne && e.name && L10N.ne[String(e.name).trim().toLowerCase()]) || e.name;
+  // does this pull carry names that are not Japanese (English ACT, FF Logs)?
+  function needsNames(pull) {
+    if (pull._source === 'fflogs') return true;
+    const probe = (x) => isLatin(x) && !/^(unknown|item)_/i.test(x) && !/^(攻撃|attack)$/i.test(x);
+    return pull.casts.some((c) => probe(c.name)) || pull.events.slice(0, 400).some((e) => probe(e.name))
+      || pull.status.slice(0, 400).some((st) => probe(st.name));
+  }
+  // rewrite action / status / enemy names to Japanese by game ID (idempotent)
+  function localize(pull) {
+    const key = (L10N.a ? 'a' : '') + (L10N.n ? 'n' : '');
+    if (pull._loc === key) return pull;
+    for (const e of Object.values(pull.enemies)) { if (e.name0 === undefined) e.name0 = e.name; e.name = npcJa({ nid: e.nid, name: e.name0 }); }
+    if (pull.names) for (const [id, e] of Object.entries(pull.enemies)) if (pull.names[id] !== undefined) pull.names[id] = e.name;
+    const en = (id, fb) => (pull.enemies[id] ? pull.enemies[id].name : fb);
+    for (const e of pull.events) { if (e.name0 === undefined) e.name0 = e.name; e.name = actionJa(e.id, e.name0); }
+    for (const c of pull.casts) {
+      if (c.name0 === undefined) { c.name0 = c.name; c.srcName0 = c.srcName; }
+      c.name = actionJa(c.id, c.name0); c.srcName = en(c.src, c.srcName0);
+    }
+    for (const st of pull.status) { if (st.name0 === undefined) st.name0 = st.name; st.name = statusJa(st.sid, st.name0); }
+    for (const d of pull.deaths) if (d.by && pull.enemies[d.by]) d.byName = pull.enemies[d.by].name;
+    delete pull._mitIdx;
+    Object.defineProperty(pull, '_loc', { value: key, enumerable: false, configurable: true, writable: true });
+    return pull;
+  }
 
   // Interval index of mitigation statuses per target, built once per pull.
   // index[tgt] = [{ s, e, name, kind, src }]
@@ -107,7 +146,7 @@
     constructor(opts) {
       this.opts = opts || {};
       this.onPull = this.opts.onPull || (() => {});
-      this.names = {}; this.jobs = {}; this.pets = new Set();
+      this.names = {}; this.nids = {}; this.jobs = {}; this.pets = new Set();
       this.party = []; this.zone = null; this.zoneId = null;
       this.cur = null; this.armed = false; this.pulls = [];
     }
@@ -181,11 +220,12 @@
         case '03': {
           const id = p[2];
           this.names[id] = p[3];
+          if (p[9] && p[9] !== '0') this.nids[id] = p[9];
           if (isPlayerId(id)) this.jobs[id] = JOBS[hex(p[4])] || p[4];
           else if (isPlayerId(p[6])) this.pets.add(id);
           else if (c && isNpcId(id)) {
             const mhp = int(p[12]);
-            c.enemies[id] = { name: p[3], maxhp: mhp, added: t - c.t0 };
+            c.enemies[id] = { name: p[3], nid: p[9] || '', maxhp: mhp, added: t - c.t0 };
             this.addPos(id, t, num(p[17]), num(p[18]), num(p[20]), int(p[11]), mhp);
           }
           return;
@@ -220,7 +260,7 @@
           this.addPos(tid, t, num(p[30]), num(p[31]), num(p[33]), thp, tmhp);
           this.addPos(sid, t, num(p[40]), num(p[41]), num(p[43]), int(p[34]), int(p[35]));
           if (!isNpcId(sid) || this.pets.has(sid)) return;
-          if (!cur.enemies[sid]) cur.enemies[sid] = { name: p[3], maxhp: int(p[35]) };
+          if (!cur.enemies[sid]) cur.enemies[sid] = { name: p[3], nid: this.nids[sid] || '', maxhp: int(p[35]) };
           const targetless = tid === 'E0000000' || tid === '';
           if (!targetless && !party.includes(tid)) return;
           let dmg = 0, kind = null;
@@ -257,8 +297,9 @@
         case '26': case '30': {
           const name = p[3], src = p[5], tgt = p[7];
           const fromEnemy = isNpcId(src) && !this.pets.has(src);
-          const keep = (party.includes(tgt) && (fromEnemy || MITIGATION.has(name))) ||
-            (isNpcId(tgt) && ENEMY_SIDE_MIT.has(name));
+          const sidN = normHex(p[2]);
+          const keep = (party.includes(tgt) && (fromEnemy || MITIGATION.has(name) || MIT_IDS.has(sidN))) ||
+            (isNpcId(tgt) && (ENEMY_SIDE_MIT.has(name) || ENEMY_MIT_IDS.has(sidN)));
           if (keep) {
             cur.status.push({ t: t - cur.t0, on: typ === '26', sid: p[2], name, dur: num(p[4]), src, tgt,
               cnt: p[9], enemy: fromEnemy });
@@ -943,7 +984,8 @@
           const on = !/^remove/.test(e.type);
           const statusId = gid >= STATUS_OFFSET ? gid - STATUS_OFFSET : gid;
           const enemySrc = sid != null && isEnemy(sid);
-          const keep = (partyRaw.has(tid) && (enemySrc || MITIGATION.has(gname))) || (isEnemy(tid) && ENEMY_SIDE_MIT.has(gname));
+          const sh = hex(statusId);
+          const keep = (partyRaw.has(tid) && (enemySrc || MITIGATION.has(gname) || MIT_IDS.has(sh))) || (isEnemy(tid) && (ENEMY_SIDE_MIT.has(gname) || ENEMY_MIT_IDS.has(sh)));
           if (!keep) break;
           pull.status.push({ t, on, sid: hex(statusId), name: gname, dur: e.duration ? e.duration / 1000 : null, src: src || '', tgt,
             cnt: e.stack != null ? String(e.stack).padStart(2, '0') : '00', enemy: enemySrc });
@@ -962,7 +1004,7 @@
     return pull;
   }
 
-  const api = { detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
+  const api = { configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WipeScope = api;
 })(typeof window !== 'undefined' ? window : globalThis);

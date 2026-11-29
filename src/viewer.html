@@ -252,7 +252,20 @@ async function loadFile(file) {
   else $('#status').textContent = `${file.name}: 戦闘が見つかりませんでした`;
 }
 
+// Japanese names for logs written in another language (ACT language setting) and FF Logs imports.
+// names.json is large, so it is fetched only when a pull actually needs it.
+WS.configure({ mitIds: DB.mitIds || { all: [], boss: [] } });
+let namesState = 'none';   // none → loading → ready / failed
+function ensureNames() {
+  if (namesState !== 'none') return;
+  namesState = 'loading';
+  fetch('names.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))).then((n) => {
+    WS.configure({ names: n }); namesState = 'ready';
+    const sel = state.sel; analyzeAll(); if (sel >= 0) selectPull(sel, false);
+  }).catch(() => { namesState = 'failed'; });
+}
 function analyzeAll() {
+  for (const p of state.pulls) { if (namesState === 'none' && WS.needsNames(p)) ensureNames(); WS.localize(p); }
   if (typeof S !== 'undefined' && S.hosting) for (const p of state.pulls) enqueueShare(p);
   if (typeof P !== 'undefined' && P.host) for (const p of state.pulls) if (!p._sent && P.conns.length) broadcastPull(p);
   if (typeof updateRoomBar === 'function' && typeof S !== 'undefined' && S.room) updateRoomBar();

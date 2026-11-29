@@ -143,7 +143,7 @@ python3 -m http.server 8765 -d docs                       # http://localhost:876
 
 ## クレジット
 - 失敗技・回避可能技・時間切れ技の分類: [cactbot](https://github.com/OverlayPlugin/cactbot)（Apache License 2.0）の oopsyraidsy / timeline データを参考
-- 範囲の形: [xivapi/ffxiv-datamining](https://github.com/xivapi/ffxiv-datamining) のゲームデータ（全コンテンツの敵の技。`tools/gen_shapes.py` で `data/shapes.json` を生成）
+- 範囲の形: [xivapi/ffxiv-datamining](https://github.com/xivapi/ffxiv-datamining) のゲームデータ（全コンテンツの敵の技。`tools/gen_shapes.py` で `data/shapes.json` を生成）、日本語名（`tools/gen_names.py` で `data/names.json` を生成。ACT の言語設定が日本語以外のログや FF Logs から読み込んだトライを日本語で表示）
 - ライブ共有: [PeerJS](https://peerjs.com)（MIT License、docs/vendor に同梱）
 - FF Logs のデータ: [FF Logs](https://www.fflogs.com) API v2（各利用者が自分の API クライアントで取得）
 - フォント: Cinzel / Noto Sans JP / Noto Serif JP（SIL Open Font License, Google Fonts）
