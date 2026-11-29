@@ -1339,7 +1339,7 @@ function mergeSameMoment(groups) {
   return out;
 }
 function hitGroupsFor(a) {
-  const groups = mergeSameMoment(a.groups.filter((g) => g.hits.some((h) => h.dmg > 0) && (hitFilter === 'sel' || !/^(攻撃|attack)$/.test(g.name))));
+  const groups = mergeSameMoment(a.groups.filter((g) => g.hits.some((h) => h.dmg > 0) && (hitFilter === 'sel' || !WS.isAuto(g.name))));
   if (hitFilter === 'raid') return groups.filter((g) => new Set(g.hits.filter((h) => h.dmg > 0).map((h) => h.tgt)).size >= 5);
   if (hitFilter === 'sel') { const who = state.selPlayer; return who ? groups.filter((g) => g.hits.some((h) => h.tgt === who && h.dmg > 0)) : []; }
   return groups;
@@ -1787,7 +1787,7 @@ function draw() {
     }
   }
   // HUD
-  const cur = [...p.casts].reverse().find((c) => c.t <= t && !/^(攻撃|attack)$/.test(c.name));
+  const cur = [...p.casts].reverse().find((c) => c.t <= t && !WS.isAuto(c.name));
   $('#mech').textContent = cur ? cur.name : '';
   $('#boss').textContent = cur ? cur.srcName : '';
   $('#casts').innerHTML = casts.filter((c) => c.dur > 0.5).slice(-4).map((c) => {

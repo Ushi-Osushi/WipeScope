@@ -58,6 +58,9 @@
     if (o.mitIds) { MIT_IDS = new Set(o.mitIds.all); ENEMY_MIT_IDS = new Set(o.mitIds.boss); }
     if (o.names) Object.assign(L10N, o.names);
   }
+  // auto-attacks: the game's own name (攻撃 / attack) or an unnamed action detected as one; shown as AA
+  const AUTO_RE = /^(攻撃|attack|AA)$/i;
+  const isAuto = (name) => AUTO_RE.test(name || '');
   const normHex = (id) => { const v = parseInt(id, 16); return isNaN(v) ? String(id) : v.toString(16).toUpperCase(); };
   const isLatin = (x) => typeof x === 'string' && /[A-Za-z]/.test(x) && !/[\u3040-\u30ff\u4e00-\u9fff]/.test(x);
   const actionJa = (id, name) => (L10N.a && L10N.a[normHex(id)]) || (/^unknown_/i.test(name || '') ? `技 ${normHex(id)}` : name);
@@ -66,7 +69,7 @@
   // does this pull carry names that are not Japanese (English ACT, FF Logs)?
   function needsNames(pull) {
     if (pull._source === 'fflogs') return true;
-    const probe = (x) => isLatin(x) && !/^(unknown|item)_/i.test(x) && !/^(攻撃|attack)$/i.test(x);
+    const probe = (x) => isLatin(x) && !/^(unknown|item)_/i.test(x) && !isAuto(x);
     return pull.casts.some((c) => probe(c.name)) || pull.events.slice(0, 400).some((e) => probe(e.name))
       || pull.status.slice(0, 400).some((st) => probe(st.name));
   }
@@ -77,7 +80,29 @@
     for (const e of Object.values(pull.enemies)) { if (e.name0 === undefined) e.name0 = e.name; e.name = npcJa({ nid: e.nid, name: e.name0 }); }
     if (pull.names) for (const [id, e] of Object.entries(pull.enemies)) if (pull.names[id] !== undefined) pull.names[id] = e.name;
     const en = (id, fb) => (pull.enemies[id] ? pull.enemies[id].name : fb);
-    for (const e of pull.events) { if (e.name0 === undefined) e.name0 = e.name; e.name = actionJa(e.id, e.name0); }
+    // an action with no name that one enemy uses on one player every ~3 s is its auto-attack
+    // (one target per swing, a steady 2-4 s rhythm, aimed at the top-enmity player: mostly the tanks, or the same person in a row)
+    const unnamed = {};
+    for (const e of pull.events) {
+      const n0 = e.name0 === undefined ? e.name : e.name0;
+      if (e.tgt && /^unknown_/i.test(n0 || '')) (unnamed[e.src + '|' + e.id] = unnamed[e.src + '|' + e.id] || []).push(e);
+    }
+    const autoKeys = new Set();
+    for (const [k, evs] of Object.entries(unnamed)) {
+      const sw = [];
+      for (const e of evs.slice().sort((x, y) => x.t - y.t)) if (!sw.length || e.t - sw[sw.length - 1].t > 300) sw.push(e);
+      if (sw.length < 3 || sw.length < evs.length * 0.9) continue;
+      const gaps = sw.slice(1).map((e, i) => e.t - sw[i].t).filter((g) => g < 10000).sort((x, y) => x - y);
+      const med = gaps[Math.floor(gaps.length / 2)];
+      if (gaps.length < 2 || med < 2000 || med > 4000) continue;
+      const onTank = sw.filter((e) => ROLE[pull.jobs[e.tgt]] === 'tank').length / sw.length;
+      const sameRun = sw.slice(1).filter((e, i) => e.tgt === sw[i].tgt).length / (sw.length - 1);
+      if (onTank >= 0.5 || sameRun >= 0.7) autoKeys.add(k);
+    }
+    for (const e of pull.events) {
+      if (e.name0 === undefined) e.name0 = e.name;
+      e.name = autoKeys.has(e.src + '|' + e.id) || isAuto(e.name0) ? 'AA' : actionJa(e.id, e.name0);
+    }
     for (const c of pull.casts) {
       if (c.name0 === undefined) { c.name0 = c.name; c.srcName0 = c.srcName; }
       c.name = actionJa(c.id, c.name0); c.srcName = en(c.src, c.srcName0);
@@ -478,7 +503,7 @@
     const issues = [];
     const lastCastBefore = (t) => {
       let best = null;
-      for (const c of pull.casts) { if (c.t > t) break; if (!/^攻撃$|^attack$/.test(c.name)) best = c; }
+      for (const c of pull.casts) { if (c.t > t) break; if (!isAuto(c.name)) best = c; }
       return best;
     };
     const phaseAt = (t) => {
@@ -744,7 +769,7 @@
 
     // ---- verdict ----
     const CLS_LABEL = { gimmick: 'ギミックミス', heal: 'ヒール不足', mit: '軽減不足', enrage: 'DPS不足（時間切れ）', unknown: '不明' };
-    const tail = lethalGroups.filter((x) => x.g.t >= pull.end - 20000 && !/^(攻撃|attack)$/.test(x.g.name));
+    const tail = lethalGroups.filter((x) => x.g.t >= pull.end - 20000 && !isAuto(x.g.name));
     let finalBlow = null;
     for (const x of tail) if (!finalBlow || x.lethal.length >= finalBlow.lethal.length) finalBlow = x;
     const realDeaths = deathReports.filter((d) => !d.synthetic);
@@ -1004,7 +1029,7 @@
     return pull;
   }
 
-  const api = { configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
+  const api = { isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WipeScope = api;
 })(typeof window !== 'undefined' ? window : globalThis);
