@@ -83,6 +83,10 @@
 <div class="toast" id="toast"></div>
 <div id="srcPanel" class="pop">
   <h3>ログの読み込み</h3>
+  <div class="grp" id="savedGrp" hidden>
+    <div class="lbl">この端末に保存したリプレイ（オフラインで見られます）</div>
+    <div id="savedList"></div>
+  </div>
   <div class="grp">
     <div class="lbl">リアルタイムで見る（ACT と直接つなぐ）</div>
     <div class="row"><button id="actBtn" class="primary">ACT に接続</button><span id="actState" class="note"></span></div>
@@ -133,6 +137,13 @@
 <div id="sharePanel" class="pop">
   <h3>固定メンバーと共有</h3>
   <div id="shareBody"></div>
+  <div class="grp" id="exportGrp">
+    <div class="lbl">オフライン用に書き出す・保存する</div>
+    <div class="row"><select id="exportWhich"><option value="sel">選択中のトライ</option><option value="all">すべてのトライ</option></select></div>
+    <label class="ck"><input type="checkbox" id="exportAnon"> 名前を伏せる（ジョブ名で表示）</label>
+    <div class="row"><button id="exportHtml" class="primary">HTML を書き出す</button><button id="exportSave">この端末に保存</button></div>
+    <div class="note" id="exportMsg">HTML は1つのファイルで、ネットにつながっていなくても PC・Android のブラウザで開けます。iPhone では「この端末に保存」して、ホーム画面に追加した WipeScope から開いてください。スキル回しのデータは書き出しません。</div>
+  </div>
 </div>
 <script>/*CORE*/</script>
 <script>const DB = /*DB*/;</script>
@@ -215,7 +226,7 @@ const fmt = WS.fmt;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 // ---------- loading ----------
-function resetAll() { state.pulls = []; state.analyses = []; state.sel = -1; }
+function resetAll() { state.pulls = []; state.analyses = []; state.sel = -1; state.fixedStats = null; }
 function makeParser(onPull) { return new WS.Parser({ onPull }); }
 
 async function loadFile(file) {
@@ -274,7 +285,8 @@ function analyzeAll() {
   if (typeof S !== 'undefined' && S.hosting) for (const p of state.pulls) enqueueShare(p);
   if (typeof P !== 'undefined' && P.host) for (const p of state.pulls) if (!p._sent && P.conns.length) broadcastPull(p);
   if (typeof updateRoomBar === 'function' && typeof S !== 'undefined' && S.room) updateRoomBar();
-  state.stats = WS.buildStats(state.pulls);
+  // a replay exported from a longer session keeps that session's statistics, so the verdicts stay the same
+  state.stats = state.fixedStats || WS.buildStats(state.pulls);
   state.analyses = state.pulls.map((p) => WS.analyze(p, DB, state.stats));
   renderPullList();
 }
@@ -423,7 +435,7 @@ $('#actUrl').onchange = (e) => {
 $('#actBtn').onclick = () => (ACT.want ? actDisconnect() : actConnect());
 // reconnect automatically when the page is reopened (unless viewing a shared link)
 try {
-  if (!location.hash && (localStorage.getItem('wipescope.act') === '1' || /OVERLAY_WS=/.test(location.search)) && !window.OverlayPluginApi) setTimeout(actConnect, 0);
+  if (!location.hash && (localStorage.getItem('wipescope.act') === '1' || /OVERLAY_WS=/.test(location.search)) && !window.OverlayPluginApi && !window.__WS_EMBED) setTimeout(actConnect, 0);
 } catch (e) { /* ignore */ }
 
 function toast(msg, onClick) {
@@ -2206,6 +2218,113 @@ resize();
 window.__wipescope = state;
 window.__wipescopeTest = { sharedCopy, pullPacket, updateViewTabs };
 openLiveFromHash().then((isLive) => { if (!isLive) openRoomFromHash(); });
+// ---------- offline replays: a self-contained HTML file, or saved on this device ----------
+const b64 = {
+  enc(u8) { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); },
+  dec(str) { const s = atob(str), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; },
+};
+function exportPulls() {
+  const which = $('#exportWhich').value;
+  return which === 'all' ? state.pulls.filter((p) => p._source !== 'fflogs') : [state.pulls[state.sel]].filter((p) => p && p._source !== 'fflogs');
+}
+// everything one replay needs: pulls (localised names), this session's statistics, and the AoE shapes it uses
+async function buildPayload(pulls, anon, keepRotation) {
+  const shapes = {};
+  for (const p of pulls) for (const x of p.casts.concat(p.events)) if (DB.shapes[x.id]) shapes[x.id] = DB.shapes[x.id];
+  const list = pulls.map((p) => {
+    const q = keepRotation ? (anon ? anonPull(p) : Object.assign({}, p)) : sharedCopy(p, anon);
+    delete q._queued; delete q._shared; delete q._sent;
+    return q;
+  });
+  const first = pulls[0];
+  const oneZone = pulls.every((p) => p.zone === first.zone);
+  const title = `${first.startLocal.slice(0, 10)} ${oneZone ? (first.zone || '') : ''}`.trim() + (pulls.length > 1 ? `（${pulls.length}トライ）` : ` ${first.index}トライ目`);
+  const payload = { v: 1, title, created: new Date().toISOString(), stats: state.stats, shapes, pulls: list };
+  return { title, data: b64.enc(new Uint8Array(await gzip(JSON.stringify(payload)))) };
+}
+async function loadPayload(data, label) {
+  const json = await new Response(new Blob([b64.dec(data)]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  const pl = JSON.parse(json);
+  resetAll();
+  Object.assign(DB.shapes, pl.shapes || {});
+  state.fixedStats = pl.stats || null;
+  for (const p of pl.pulls) state.pulls.push(p);
+  $('#drop').classList.add('hide');
+  analyzeAll();
+  selectPull(state.pulls.length - 1, false);
+  $('#status').textContent = `${label}: ${pl.title}（${state.pulls.length} トライ）`;
+}
+// file names: no characters that break paths or file:// URLs (#, ?, %, brackets)
+const fileSafe = (s) => s.replace(/[\\/:*?"<>|#%()（）\[\]\s]+/g, '_').replace(/_+$/, '').slice(0, 60);
+async function exportHtml() {
+  const pulls = exportPulls();
+  if (!pulls.length) { $('#exportMsg').textContent = '書き出せるトライがありません（FF Logs から読み込んだトライは書き出せません）。'; return; }
+  $('#exportMsg').textContent = '書き出しています…';
+  try {
+    const page = await (await fetch('index.html', { cache: 'no-cache' })).text();
+    const { title, data } = await buildPayload(pulls, $('#exportAnon').checked, false);
+    const inject = `<script>window.__WS_EMBED=${JSON.stringify(data)};<\/script>`;
+    const html = page.replace(/<link rel="manifest"[^>]*>/, '').replace('</head>', inject + '</head>')
+      .replace(/<title>[^<]*<\/title>/, `<title>WipeScope — ${title.replace(/[<&]/g, '')}</title>`);
+    const name = `WipeScope_${fileSafe(title)}.html`;
+    const file = new File([html], name, { type: 'text/html' });
+    if (navigator.canShare && /Android|iPhone|iPad/i.test(navigator.userAgent) && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: 'WipeScope リプレイ' }).catch(() => {});
+    } else {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name;
+      document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+    }
+    $('#exportMsg').textContent = `「${name}」を書き出しました（${(html.length / 1048576).toFixed(1)}MB）。`;
+  } catch (e) { $('#exportMsg').textContent = `書き出せませんでした: ${e.message}`; }
+}
+async function saveOnDevice() {
+  const pulls = exportPulls();
+  if (!pulls.length) { $('#exportMsg').textContent = '保存できるトライがありません。'; return; }
+  try {
+    const { title, data } = await buildPayload(pulls, $('#exportAnon').checked, !S.viewer && !location.hash);
+    const id = Date.now().toString(36);
+    const list = (await idb.get('saved')) || [];
+    await idb.set('saved:' + id, data);
+    list.unshift({ id, title, created: new Date().toISOString(), count: pulls.length, bytes: data.length });
+    await idb.set('saved', list);
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    $('#exportMsg').textContent = `この端末に保存しました（${title}）。「ログ」メニューからオフラインでも開けます。`;
+    renderSaved();
+  } catch (e) { $('#exportMsg').textContent = `保存できませんでした: ${e.message}`; }
+}
+async function renderSaved() {
+  const list = (await idb.get('saved')) || [];
+  $('#savedGrp').hidden = !list.length;
+  $('#savedList').innerHTML = list.map((x) => `<div class="saved" data-id="${esc(x.id)}">
+    <div><b>${esc(x.title)}</b><span class="note">${x.count} トライ · ${esc(new Date(x.created).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }))} 保存</span></div>
+    <button data-act="open">開く</button><button data-act="del" title="削除">削除</button></div>`).join('');
+  $('#savedList').querySelectorAll('.saved button').forEach((b) => (b.onclick = async () => {
+    const id = b.closest('.saved').dataset.id;
+    if (b.dataset.act === 'open') {
+      const data = await idb.get('saved:' + id);
+      if (!data) return;
+      if (W.dir) { stopWatch(); W.dir = null; renderLogSelect(); }
+      if (ACT.want) actDisconnect();
+      closePops();
+      try { await loadPayload(data, '保存したリプレイ'); } catch (e) { $('#status').textContent = `開けませんでした: ${e.message}`; }
+    } else {
+      const l = ((await idb.get('saved')) || []).filter((x) => x.id !== id);
+      await idb.set('saved', l); await idb.set('saved:' + id, null); renderSaved();
+    }
+  }));
+}
+$('#exportHtml').onclick = exportHtml;
+$('#exportSave').onclick = saveOnDevice;
+renderSaved();
+// opened from an exported HTML file
+if (window.__WS_EMBED) {
+  $('#exportHtml').disabled = true;
+  $('#live').hidden = true;
+  loadPayload(window.__WS_EMBED, '書き出したリプレイ').catch((e) => {
+    $('#status').textContent = `このブラウザでは開けませんでした（${e.message}）。新しいブラウザで開いてください。`;
+  });
+}
+
 window.addEventListener('hashchange', () => location.reload());
 })();
 </script>
