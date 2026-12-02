@@ -176,14 +176,14 @@
     constructor(opts) {
       this.opts = opts || {};
       this.onPull = this.opts.onPull || (() => {});
-      this.names = {}; this.nids = {}; this.jobs = {}; this.pets = new Set();
+      this.names = {}; this.nids = {}; this.jobs = {}; this.pets = new Set(); this.owner = {};
       this.party = []; this.zone = null; this.zoneId = null;
       this.cur = null; this.armed = false; this.pulls = [];
     }
     rel(t) { return t - this.cur.t0; }
     newPull(t, raw) {
       this.cur = {
-        waymarks: Object.assign({}, this.waymarks || {}), zoneId: this.zoneId, t0: t, startLocal: raw ? raw.slice(0, 19).replace('T', ' ') : '', zone: this.zone, party: this.party.slice(), pos: {}, events: [], deaths: [], casts: [],
+        waymarks: Object.assign({}, this.waymarks || {}), zoneId: this.zoneId, t0: t, startLocal: raw ? raw.slice(0, 19).replace('T', ' ') : '', zone: this.zone, party: this.party.slice(), pos: {}, events: [], deaths: [], casts: [], pacts: [], pcasts: [],
         status: [], marks: [], tethers: [], enemies: {}, end: null, endReason: null, index: this.pulls.length + 1,
       };
     }
@@ -252,7 +252,7 @@
           this.names[id] = p[3];
           if (p[9] && p[9] !== '0') this.nids[id] = p[9];
           if (isPlayerId(id)) this.jobs[id] = JOBS[hex(p[4])] || p[4];
-          else if (isPlayerId(p[6])) this.pets.add(id);
+          else if (isPlayerId(p[6])) { this.pets.add(id); this.owner[id] = p[6]; }
           else if (c && isNpcId(id)) {
             const mhp = int(p[12]);
             c.enemies[id] = { name: p[3], nid: p[9] || '', maxhp: mhp, added: t - c.t0 };
@@ -289,7 +289,32 @@
           const thp = int(p[24]), tmhp = int(p[25]);
           this.addPos(tid, t, num(p[30]), num(p[31]), num(p[33]), thp, tmhp);
           this.addPos(sid, t, num(p[40]), num(p[41]), num(p[43]), int(p[34]), int(p[35]));
-          if (!isNpcId(sid) || this.pets.has(sid)) return;
+          if (!isNpcId(sid) || this.pets.has(sid)) {
+            // party actions (pets count as their owner): what was used when, damage dealt and healing done
+            const who = this.pets.has(sid) ? this.owner[sid] : sid;
+            if (!party.includes(who)) return;
+            let dmg = 0, heal = 0, selfHeal = 0, crit = false;
+            for (let k = 8; k < 24; k += 2) {
+              const fl = p[k];
+              if (!fl || fl === '0') continue;
+              const f = parseInt(fl, 16), low = f & 0xff;
+              if (low === 0x03) { dmg += decodeDamage(p[k + 1]); if (f & 0x2000) crit = true; }
+              else if (low === 0x04) {
+                // 0x8000 in the value: the effect lands on the user (e.g. a self-heal attached to an attack)
+                if (parseInt(p[k + 1], 16) & 0x8000) selfHeal += decodeDamage(p[k + 1]); else heal += decodeDamage(p[k + 1]);
+              }
+            }
+            const tgt = tid === 'E0000000' ? null : tid;
+            const a = { t: t - cur.t0, src: who, id: p[4], name: p[5], tgt, dmg, crit: crit ? 1 : 0, seq: p[44] || '', idx: int(p[45]) };
+            if (who !== sid) a.pet = 1;
+            // healing: [target, amount] pairs (the target's own line for party heals, the user for self-heals)
+            const heals = [];
+            if (heal && tgt) heals.push([tgt, heal]);
+            if (selfHeal) heals.push([sid, selfHeal]);
+            if (heals.length) a.heals = heals;
+            cur.pacts.push(a);
+            return;
+          }
           if (!cur.enemies[sid]) cur.enemies[sid] = { name: p[3], nid: this.nids[sid] || '', maxhp: int(p[35]) };
           const targetless = tid === 'E0000000' || tid === '';
           if (!targetless && !party.includes(tid)) return;
@@ -316,6 +341,7 @@
           return;
         case '20':
           this.addPos(p[2], t, num(p[9]), num(p[10]), num(p[12]));
+          if (party.includes(p[2])) cur.pcasts.push({ t: t - cur.t0, src: p[2], id: p[4], dur: num(p[8]) });
           if (isNpcId(p[2]) && !this.pets.has(p[2])) {
             cur.casts.push({ t: t - cur.t0, src: p[2], srcName: p[3], id: p[4], name: p[5], dur: num(p[8]),
               tgt: p[6], x: num(p[9]), y: num(p[10]), h: num(p[12]) });
@@ -1034,7 +1060,93 @@
     return pull;
   }
 
-  const api = { isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
+  // ---------- rotation: GCD uptime and which actions were used when ----------
+  // table: data/pactions.json {id hex: [name, isGcd, cast100ms, recast100ms]}
+  function rotation(pull, table) {
+    if (pull._rot && pull._rot.table === table) return pull._rot;
+    const acts = pull.pacts || [];
+    const T = (id) => (table ? table[normHex(id)] : null);
+    // downtime: stretches where nobody damaged an enemy (untargetable boss, transitions)
+    const hitsT = acts.filter((a) => a.dmg > 0 && a.tgt && isNpcId(a.tgt)).map((a) => a.t).sort((x, y) => x - y);
+    const down = [];
+    for (let i = 1; i < hitsT.length; i++) if (hitsT[i] - hitsT[i - 1] > 6000) down.push([hitsT[i - 1] + 2500, hitsT[i] - 2500]);
+    const start = hitsT.length ? Math.max(0, hitsT[0] - 2500) : 0, end = pull.end;
+    const players = {};
+    for (const id of pull.party) {
+      const mine = acts.filter((a) => a.src === id);
+      // one entry per use (an AoE writes one line per target)
+      const uses = [];
+      const seen = new Set();
+      for (const a of mine) {
+        const key = a.seq ? a.seq : a.id + '@' + a.t;
+        if (seen.has(key)) { const u = uses[uses.length - 1]; if (u && u.key === key) { u.dmg += a.dmg; } continue; }
+        seen.add(key);
+        uses.push({ key, t: a.t, id: a.id, name: a.name, pet: !!a.pet, dmg: a.dmg });
+      }
+      const gcds = [], ogcds = [];
+      for (const u of uses) {
+        if (isAuto(u.name) || normHex(u.id) === '7') continue;
+        const row = T(u.id);
+        const item = /^item_/i.test(u.name);
+        const name = item ? 'アイテム' : row ? row[0] : u.name;
+        if (row && row[1] && !u.pet) {
+          const c = (pull.pcasts || []).filter((x) => x.src === id && x.id === u.id && x.t <= u.t && x.t >= u.t - (x.dur || 0) * 1000 - 1500).pop();
+          gcds.push({ t: c ? c.t : u.t, done: u.t, cast: c ? u.t - c.t : 0, id: u.id, name, recast: row[3] });
+        } else ogcds.push({ t: u.t, id: u.id, name, pet: u.pet, item });
+      }
+      gcds.sort((x, y) => x.t - y.t);
+      // the player's GCD from the spacing of back-to-back GCDs (2.5 s scaled by skill/spell speed)
+      const iv = [];
+      for (let i = 1; i < gcds.length; i++) { const d = gcds[i].t - gcds[i - 1].t; if (d >= 1400 && d <= 3600) iv.push(d); }
+      iv.sort((x, y) => x - y);
+      const gcd = iv.length >= 5 ? iv[Math.floor(iv.length * 0.4)] : 2500;
+      for (let i = 0; i < gcds.length; i++) {
+        const g = gcds[i];
+        const base = g.recast && g.recast !== 25 ? g.recast * 100 * gcd / 2500 : gcd;
+        g.end = g.t + Math.max(base, g.cast + 100);
+        if (gcds[i + 1]) g.end = Math.min(g.end, gcds[i + 1].t);
+      }
+      // time the player could have been pressing buttons: alive, boss targetable
+      const deadIv = [];
+      for (const d of pull.deaths.filter((x) => x.id === id)) {
+        const back = (pull.pos[id] || []).find((x) => x[0] > d.t + 2000 && x[4] > 0);
+        deadIv.push([d.t, back ? back[0] : end]);
+      }
+      players[id] = { gcds, ogcds, gcd, dead: deadIv,
+        dmg: mine.reduce((n, a) => n + a.dmg, 0),
+        heal: mine.reduce((n, a) => n + (a.heals || []).reduce((m, h) => m + h[1], 0), 0) };
+    }
+    const r = { table, start, end, down, players };
+    Object.defineProperty(pull, '_rot', { value: r, enumerable: false, configurable: true, writable: true });
+    return r;
+  }
+  // GCD uptime of one player between from and to (ms): share of usable time covered by GCDs
+  function gcdUptime(rot, id, from, to) {
+    const P = rot.players[id];
+    if (!P) return null;
+    const a = Math.max(from, rot.start), b = Math.min(to, rot.end);
+    if (b <= a) return null;
+    // usable windows = [a,b] minus downtime minus dead time
+    let win = [[a, b]];
+    const cut = (iv) => {
+      const out = [];
+      for (const [x, y] of win) {
+        if (iv[1] <= x || iv[0] >= y) { out.push([x, y]); continue; }
+        if (iv[0] > x) out.push([x, iv[0]]);
+        if (iv[1] < y) out.push([iv[1], y]);
+      }
+      win = out;
+    };
+    for (const iv of rot.down) cut(iv);
+    for (const iv of P.dead) cut(iv);
+    const usable = win.reduce((n, [x, y]) => n + (y - x), 0);
+    if (usable < 1000) return null;
+    let covered = 0;
+    for (const g of P.gcds) for (const [x, y] of win) covered += Math.max(0, Math.min(g.end, y) - Math.max(g.t, x));
+    return { pct: Math.min(1, covered / usable), usable, covered, n: P.gcds.filter((g) => g.t >= a && g.t < b).length };
+  }
+
+  const api = { rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WipeScope = api;
 })(typeof window !== 'undefined' ? window : globalThis);

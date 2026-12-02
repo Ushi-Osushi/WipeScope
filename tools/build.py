@@ -26,5 +26,6 @@ out.write_text(html, encoding='utf-8')
 # all-content AoE shapes are served next to the page and loaded at startup
 (out.parent / 'shapes.json').write_text((root / 'data' / 'shapes.json').read_text(encoding='utf-8'), encoding='utf-8')
 # Japanese names by game ID, loaded only for logs written in another language and FF Logs imports
+(out.parent / 'pactions.json').write_text((root / 'data' / 'pactions.json').read_text(encoding='utf-8'), encoding='utf-8')
 (out.parent / 'names.json').write_text((root / 'data' / 'names.json').read_text(encoding='utf-8'), encoding='utf-8')
 print(out, len(html), 'api=' + api)

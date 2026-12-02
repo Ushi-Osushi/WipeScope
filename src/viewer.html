@@ -26,6 +26,7 @@
   </header>
   <aside><div class="roombar" id="roombar"></div><div id="pulls"></div></aside>
   <main>
+    <div class="vtabs" id="vtabs"><button data-v="cause" class="on">原因分析</button><button data-v="rot">スキル回し</button></div>
     <div class="stage" id="stage">
       <canvas id="cv"></canvas>
       <div class="hud"><div class="mech" id="mech"></div><div class="boss" id="boss"></div></div>
@@ -39,6 +40,7 @@
       </div>
       <div id="progress"></div>
     </div>
+    <div class="lanes" id="lanesWrap"><canvas id="lanes"></canvas><div class="lanetip" id="laneTip" hidden></div></div>
     <div class="controls">
       <button id="play">▶</button>
       <div class="speedwrap"><button id="speedBtn" title="再生速度" aria-haspopup="true">×1</button>
@@ -52,6 +54,8 @@
   </main>
   <nav class="mtabs" id="mtabs"><button data-tab="info" class="on">判定・詳細</button><button data-tab="list">トライ一覧</button></nav>
   <div class="right" id="right">
+    <details class="fold rotonly" data-fold="rot" open><summary>スキル回し<span id="rotTitle"></span></summary>
+      <div class="fold-b" id="rot"><div class="note">トライを選ぶと、GCD 稼働率と使ったスキルが表示されます。</div></div></details>
     <details class="fold" data-fold="verdict" open><summary>判定<span id="verdictTitle"></span></summary>
       <div class="fold-b verdict" id="verdict"><div class="note">ログを開くとトライごとの判定が表示されます。</div></div></details>
     <details class="fold" data-fold="party" open><summary>パーティ</summary>
@@ -150,7 +154,7 @@ function refreshCV() {
     castTick: cssVar('--cv-cast'), shadow: cssVar('--cv-text-shadow'), aoeEdge: cssVar('--cv-aoe-edge'), dmg: cssVar('--cv-dmg'),
     bossRim: cssVar('--cv-boss-rim'), facing: cssVar('--cv-facing'), hpHi: cssVar('--cv-hp-hi'), hpMid: cssVar('--cv-hp-mid'), hpLo: cssVar('--cv-hp-lo'),
     shield: cssVar('--cv-shield'), mark: cssVar('--cv-mark'), wmYellow: cssVar('--cv-wm-yellow'),
-    wmRed: cssVar('--cv-wm-red'), wmBlue: cssVar('--cv-wm-blue'), wmPurple: cssVar('--cv-wm-purple'), wmAlpha: +cssVar('--cv-wm-alpha') || 0.55,
+    roleTxt: { tank: cssVar('--cv-txt-tank'), healer: cssVar('--cv-txt-healer'), dps: cssVar('--cv-txt-dps') }, wmRed: cssVar('--cv-wm-red'), wmBlue: cssVar('--cv-wm-blue'), wmPurple: cssVar('--cv-wm-purple'), wmAlpha: +cssVar('--cv-wm-alpha') || 0.55,
   });
 }
 refreshCV();
@@ -1217,6 +1221,7 @@ function selectPull(i, autoplay) {
     ARENA = a.arena;
     if (JSON.stringify(ARENA) !== prev) resize();
   }
+  if (state.view === 'rot') { sizeLanes(); rotKey = ''; }
   renderPullList();
   renderVerdict(); renderIssues(); renderRecap(); hitsKey = '';
   const p = state.pulls[i];
@@ -1502,6 +1507,209 @@ function tick(now) {
 }
 requestAnimationFrame(tick);
 
+// ---------- rotation view (GCD uptime, skills used, damage dealt, healing) ----------
+state.view = (() => { try { return localStorage.getItem('wipescope.view') === 'rot' ? 'rot' : 'cause'; } catch (e) { return 'cause'; } })();
+let PACT = null, pactState = 'none';
+function ensurePact() {
+  if (pactState !== 'none') return;
+  pactState = 'loading';
+  fetch('pactions.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status))))
+    .then((t) => { PACT = t; pactState = 'ready'; rotKey = ''; renderRot(); draw(); })
+    .catch(() => { pactState = 'failed'; rotKey = ''; renderRot(); });
+}
+function setView(v) {
+  state.view = v;
+  try { localStorage.setItem('wipescope.view', v); } catch (e) { /* ignore */ }
+  document.body.classList.toggle('view-rot', v === 'rot');
+  document.querySelectorAll('#vtabs button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
+  if (v === 'rot') ensurePact();
+  rotKey = ''; resize(); renderRot();
+}
+document.querySelectorAll('#vtabs button').forEach((b) => (b.onclick = () => setView(b.dataset.v)));
+const rotOf = (p) => (p && p.pacts && p.pacts.length ? WS.rotation(p, PACT) : null);
+const fmtN = (n) => (n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'k' : Math.round(n).toLocaleString());
+
+// right panel: one row per player
+let rotKey = '', rotLastT = -1e9;
+function renderRot() {
+  const el = $('#rot');
+  if (state.view !== 'rot') return;
+  const p = state.pulls[state.sel];
+  if (!p) return;
+  const R = rotOf(p);
+  const key = state.sel + '|' + state.anon + '|' + pactState + '|' + state.selPlayer;
+  if (key !== rotKey) {
+    rotKey = key; rotLastT = -1e9;
+    $('#rotTitle').textContent = '';
+    if (!R) { el.innerHTML = '<div class="note">このトライにはプレイヤーの行動の記録がありません（FF Logs から読み込んだトライや、以前の共有データ）。</div>'; return; }
+    if (pactState === 'loading' || pactState === 'none') { el.innerHTML = '<div class="note">スキルのデータを読み込んでいます…</div>'; return; }
+    const rows = p.party.map((id) => {
+      const P = R.players[id], job = p.jobs[id] || '?';
+      const all = WS.gcdUptime(R, id, 0, p.end);
+      return `<div class="rrow${state.selPlayer === id ? ' sel' : ''}" data-id="${id}">
+        <span class="who-c"><i style="background:${COLORS[roleOf(job)]}">${esc(jobKana(job))}</i>${esc(displayName(p, id).split(' ')[0])}</span>
+        <span class="up"><b class="t">${all ? (all.pct * 100).toFixed(1) : '—'}</b><i class="bar"><i style="width:${all ? (all.pct * 100).toFixed(1) : 0}%"></i></i></span>
+        <span class="t now" data-now="${id}">—</span>
+        <span class="t">${(P.gcd / 1000).toFixed(2)}</span>
+        <span class="t">${fmtN(P.dmg)}</span>
+        <span class="t">${fmtN(P.heal)}</span></div>`;
+    }).join('');
+    el.innerHTML = `<div class="rhead"><span></span><span>GCD稼働率</span><span title="再生位置までの30秒間の GCD 稼働率">直近</span><span>GCD</span><span>与ダメ</span><span>回復</span></div>${rows}
+      <div class="note rnote">GCD稼働率は、ボスを攻撃できる時間のうち GCD を回していた割合です（死亡中と、誰も攻撃していない時間を除く）。「直近」は再生位置までの30秒間の値です。GCD はスキル回しから推定した秒数、回復量はオーバーヒールを含みます。下のレーンで、いつ何を使ったかを確認できます。</div>`;
+    el.querySelectorAll('.rrow').forEach((d) => (d.onclick = () => { state.selPlayer = state.selPlayer === d.dataset.id ? null : d.dataset.id; rotKey = ''; renderRot(); draw(); }));
+  }
+  if (R && PACT && Math.abs(state.t - rotLastT) > 400) {
+    rotLastT = state.t;
+    el.querySelectorAll('[data-now]').forEach((s) => {
+      const u = WS.gcdUptime(R, s.dataset.now, state.t - 30000, state.t);
+      s.textContent = u ? (u.pct * 100).toFixed(0) + '%' : '—';
+      s.classList.toggle('low', !!u && u.pct < 0.85);
+    });
+  }
+}
+
+// lanes under the field: each player's GCDs (bars) and abilities (diamonds) around the playhead
+const lanesCv = $('#lanes'), lctx = lanesCv.getContext('2d');
+const LANE_H = 30, LANE_TOP = 18, LANE_BEFORE = 12000, LANE_AFTER = 8000;
+let laneGeo = null;
+function sizeLanes() {
+  const p = state.pulls[state.sel];
+  const n = p ? p.party.length : 8;
+  const w = lanesCv.parentElement.clientWidth, hgt = LANE_TOP + n * LANE_H + 4;
+  const dpr = window.devicePixelRatio || 1;
+  lanesCv.width = Math.max(1, w * dpr); lanesCv.height = hgt * dpr;
+  lanesCv.style.width = w + 'px'; lanesCv.style.height = hgt + 'px';
+  lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+function drawLanes() {
+  const p = state.pulls[state.sel];
+  const W = lanesCv.clientWidth, H = lanesCv.clientHeight;
+  lctx.clearRect(0, 0, W, H);
+  const R = rotOf(p);
+  if (!p || !R || !PACT) { laneGeo = null; return; }
+  const LW = W < 500 ? 64 : 104, t = state.t, from = t - LANE_BEFORE, to = t + LANE_AFTER;
+  const xs = (tm) => LW + (tm - from) / (to - from) * (W - LW - 6);
+  laneGeo = { LW, from, to, xs, W };
+  lctx.font = `11px ${CV.font}`; lctx.textBaseline = 'middle';
+  // time ruler
+  lctx.fillStyle = CV.label; lctx.textAlign = 'center';
+  for (let k = Math.ceil(from / 5000) * 5000; k <= to; k += 5000) {
+    if (k < 0) continue;
+    const x = xs(k);
+    lctx.fillRect(x, LANE_TOP - 4, 1, 4);
+    lctx.fillText(fmt(k).replace(/\.\d$/, ''), x, 8);
+  }
+  // downtime (boss not attackable) across all lanes
+  lctx.fillStyle = CV.grid;
+  for (const [a, b] of R.down) if (b > from && a < to) lctx.fillRect(xs(Math.max(a, from)), LANE_TOP, xs(Math.min(b, to)) - xs(Math.max(a, from)), H - LANE_TOP);
+  p.party.forEach((id, i) => {
+    const P = R.players[id], y = LANE_TOP + i * LANE_H, job = p.jobs[id] || '?', col = COLORS[roleOf(job)];
+    if (state.selPlayer === id) { lctx.fillStyle = CV.ring; lctx.fillRect(0, y, W, LANE_H); }
+    lctx.fillStyle = CV.track; lctx.fillRect(LW, y + LANE_H - 1, W - LW, 1);
+    // label
+    lctx.fillStyle = col; lctx.fillRect(4, y + 7, 16, 16);
+    lctx.fillStyle = '#fff'; lctx.textAlign = 'center'; lctx.font = `700 10px ${CV.font}`;
+    lctx.fillText(jobKana(job), 12, y + 15.5);
+    lctx.fillStyle = CV.ink; lctx.textAlign = 'left'; lctx.font = `11px ${CV.font}`;
+    lctx.fillText(displayName(p, id).split(' ')[0].slice(0, W < 500 ? 4 : 9), 25, y + 15.5);
+    // dead time
+    for (const [a, b] of P.dead) if (b > from && a < to) {
+      lctx.fillStyle = 'rgba(232,90,80,.16)';
+      lctx.fillRect(xs(Math.max(a, from)), y + 1, xs(Math.min(b, to)) - xs(Math.max(a, from)), LANE_H - 2);
+    }
+    // GCD bars
+    for (const g of P.gcds) {
+      if (g.end < from || g.t > to) continue;
+      const x0 = xs(Math.max(g.t, from)), x1 = xs(Math.min(g.end, to));
+      lctx.globalAlpha = g.t <= t ? 0.9 : 0.4;
+      lctx.fillStyle = col; lctx.fillRect(x0, y + 15, Math.max(1, x1 - x0 - 1), 12);
+      if (g.cast > 0) { lctx.fillStyle = 'rgba(255,255,255,.28)'; lctx.fillRect(x0, y + 15, Math.max(1, Math.min(xs(g.t + g.cast), x1) - x0 - 1), 3); }
+      lctx.globalAlpha = 1;
+      const wpx = x1 - x0 - 4;
+      if (wpx > 18) {
+        lctx.fillStyle = '#fff'; lctx.font = `10px ${CV.font}`;
+        let s = g.name; while (s.length > 1 && lctx.measureText(s).width > wpx) s = s.slice(0, -1);
+        lctx.fillText(s, x0 + 2, y + 21.5);
+      }
+    }
+    // abilities (oGCD) above the bars
+    let labelEnd = -1;
+    for (const o of P.ogcds) {
+      if (o.t < from || o.t > to) continue;
+      const x = xs(o.t);
+      lctx.globalAlpha = o.t <= t ? 1 : 0.45;
+      lctx.fillStyle = o.item ? CV.accent : o.pet ? CV.label : CV.ink;
+      lctx.beginPath(); lctx.moveTo(x, y + 3); lctx.lineTo(x + 4, y + 7); lctx.lineTo(x, y + 11); lctx.lineTo(x - 4, y + 7); lctx.closePath(); lctx.fill();
+      if (x > labelEnd + 4) {
+        lctx.font = `10px ${CV.font}`; lctx.fillStyle = CV.label;
+        const s = o.name.length > 8 ? o.name.slice(0, 8) + '…' : o.name;
+        lctx.fillText(s, x + 6, y + 7.5);
+        labelEnd = x + 6 + lctx.measureText(s).width;
+      }
+      lctx.globalAlpha = 1;
+    }
+  });
+  // playhead
+  lctx.fillStyle = CV.accent; lctx.fillRect(xs(t) - 1, LANE_TOP - 6, 2, H - LANE_TOP + 6);
+}
+function laneHit(ev) {
+  const p = state.pulls[state.sel], R = rotOf(p);
+  if (!laneGeo || !R) return null;
+  const r = lanesCv.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+  const i = Math.floor((y - LANE_TOP) / LANE_H);
+  if (i < 0 || i >= p.party.length || x < laneGeo.LW) return { tm: null };
+  const tm = laneGeo.from + (x - laneGeo.LW) / (laneGeo.W - laneGeo.LW - 6) * (laneGeo.to - laneGeo.from);
+  const P = R.players[p.party[i]], yin = y - LANE_TOP - i * LANE_H;
+  let item = null;
+  if (yin < 13) {
+    let best = 8;
+    for (const o of P.ogcds) { const d = Math.abs(laneGeo.xs(o.t) - x); if (d < best) { best = d; item = { kind: 'アビリティ', o }; } }
+  }
+  if (!item) { const g = P.gcds.find((q) => tm >= q.t && tm <= q.end); if (g) item = { kind: 'GCD', o: g }; }
+  return { tm, item, id: p.party[i], x, y };
+}
+lanesCv.addEventListener('pointerdown', (ev) => { const h = laneHit(ev); if (h && h.tm !== null) { unfollow(); seek(h.tm); } });
+lanesCv.addEventListener('pointermove', (ev) => {
+  const h = laneHit(ev), tip = $('#laneTip');
+  if (!h || !h.item) { tip.hidden = true; return; }
+  const o = h.item.o;
+  tip.innerHTML = `<b>${esc(o.name)}</b><span>${h.item.kind}${o.pet ? '（ペット）' : ''} · ${fmt(o.t)}${o.cast ? ` · 詠唱 ${(o.cast / 1000).toFixed(1)}秒` : ''}</span>`;
+  tip.hidden = false;
+  tip.style.left = Math.min(h.x + 12, laneGeo.W - 180) + 'px'; tip.style.top = (h.y + 14) + 'px';
+});
+lanesCv.addEventListener('pointerleave', () => { $('#laneTip').hidden = true; });
+setTimeout(() => { if (state.view === 'rot') setView('rot'); }, 0);
+
+// floating numbers: damage dealt on the enemy that took it, healing on the player who received it
+function drawRotFloaters(p, t) {
+  const acts = p.pacts || [];
+  if (!acts.length) return;
+  let lo = 0, hi = acts.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (acts[m].t < t - 1200) lo = m + 1; else hi = m; }
+  ctx.textAlign = 'center';
+  for (let i = lo; i < acts.length && acts[i].t <= t; i++) {
+    const a = acts[i], age = t - a.t, k = 1 - age / 1200;
+    const si = p.party.indexOf(a.src);
+    if (a.dmg > 0 && a.tgt && p.pos[a.tgt] && !WS.isAuto(a.name)) {
+      const q = posAt(p.pos[a.tgt], a.t);
+      if (q) {
+        ctx.globalAlpha = Math.max(0, k);
+        ctx.fillStyle = CV.roleTxt[roleOf(p.jobs[a.src])] || CV.ink;
+        ctx.font = `${a.crit ? 800 : 700} ${a.crit ? 13 : 11}px ${CV.font}`;
+        ctx.fillText(fmtN(a.dmg) + (a.crit ? '!' : ''), X(q.x + (si - 3.5) * 1.5), Y(q.y - 3 - age / 350));
+      }
+    }
+    for (const [tg, v] of a.heals || []) {
+      const q = p.party.includes(tg) ? posAt(p.pos[tg], a.t) : null;
+      if (!q) continue;
+      ctx.globalAlpha = Math.max(0, k);
+      ctx.fillStyle = CV.hpHi; ctx.font = `700 11px ${CV.font}`;
+      ctx.fillText('+' + fmtN(v), X(q.x + 1.6), Y(q.y - 2.2 - age / 450));
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
 // ---------- geometry ----------
 const cv = $('#cv'), ctx = cv.getContext('2d');
 let view = { s: 10, ox: 0, oy: 0, size: 600 };
@@ -1515,6 +1723,7 @@ function resize() {
   view = { s: size / span, size, ox: size / 2 - ARENA.x * (size / span), oy: size / 2 - ARENA.y * (size / span) };
   const tl = $('#tl');
   tl.width = tl.clientWidth * dpr; tl.height = 34 * dpr;
+  if (state.view === 'rot') sizeLanes();
   draw(); drawTimeline();
 }
 window.addEventListener('resize', resize);
@@ -1773,9 +1982,10 @@ function draw() {
     ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;
   }
-  // floating damage numbers
+  if (state.view === 'rot') { drawRotFloaters(p, t); drawLanes(); }
+  // floating damage numbers (damage taken; the rotation view shows damage dealt and healing instead)
   ctx.font = 'bold 11px sans-serif';
-  for (const g of a.groups) {
+  if (state.view !== 'rot') for (const g of a.groups) {
     const age = t - g.t;
     if (age < 0) break;
     if (age > 1200) continue;
@@ -1796,7 +2006,7 @@ function draw() {
   }).join('');
   $('#time').textContent = `${fmt(t)} / ${fmt(p.end)}`;
   renderParty(p, partyState);
-  renderHits(false);
+  if (state.view === 'rot') renderRot(); else renderHits(false);
 }
 
 function renderParty(p, ps) {

@@ -31,7 +31,7 @@
   /* replay canvas */
   --cv-floor: #1a1c21; --cv-rim: #5d5a52; --cv-ring: rgba(255,255,255,.045); --cv-grid: rgba(255,255,255,.03); --cv-cast: rgba(106,158,232,.35);
   --cv-text-shadow: rgba(0,0,0,.8); --cv-aoe-edge: 255,226,160; --cv-dmg: 255,220,160; --cv-boss-rim: #e2c27a; --cv-facing: #ffd9a0;
-  --cv-hp-hi: #9df2b8; --cv-hp-mid: #ffd166; --cv-hp-lo: #ff6b6b; --cv-shield: #ffe9a8; --cv-mark: #ffd84d; --cv-wm-yellow: #ffd84d; --cv-wm-red: #ff5c6c; --cv-wm-blue: #5cb8ff; --cv-wm-purple: #c58cff; --cv-wm-alpha: .55;
+  --cv-hp-hi: #9df2b8; --cv-hp-mid: #ffd166; --cv-hp-lo: #ff6b6b; --cv-shield: #ffe9a8; --cv-mark: #ffd84d; --cv-wm-yellow: #ffd84d; --cv-wm-red: #ff5c6c; --cv-wm-blue: #5cb8ff; --cv-wm-purple: #c58cff; --cv-wm-alpha: .55; --cv-txt-tank: #9dbcff; --cv-txt-healer: #8fe3a4; --cv-txt-dps: #ffa49b;
   --ctl: 30px;
   --font: "BIZ UDPGothic", "Hiragino Sans", "Yu Gothic UI", Meiryo, system-ui, sans-serif;
   --num: "Barlow Condensed", "BIZ UDPGothic", sans-serif;
@@ -49,7 +49,7 @@
   --track: #d6d4cc; --scroll: #c3c0b7; --scroll-hover: #a9a59a; --hud-shadow: 0 0 3px rgba(255,255,255,.9); --pop-shadow: 0 10px 28px rgba(40, 36, 28, .16);
   --cv-floor: #faf9f6; --cv-rim: #8c877b; --cv-ring: rgba(0,0,0,.07); --cv-grid: rgba(0,0,0,.045); --cv-cast: rgba(42,103,187,.3);
   --cv-text-shadow: rgba(255,255,255,.95); --cv-aoe-edge: 190,90,20; --cv-dmg: 150,70,10; --cv-boss-rim: #94742a; --cv-facing: #8a4a10;
-  --cv-hp-hi: #2b9a55; --cv-hp-mid: #c08a10; --cv-hp-lo: #d23a30; --cv-shield: #b8902e; --cv-mark: #b07a00; --cv-wm-yellow: #b08600; --cv-wm-red: #d23a4a; --cv-wm-blue: #2a7fd0; --cv-wm-purple: #8a55c8; --cv-wm-alpha: .8;
+  --cv-hp-hi: #2b9a55; --cv-hp-mid: #c08a10; --cv-hp-lo: #d23a30; --cv-shield: #b8902e; --cv-mark: #b07a00; --cv-wm-yellow: #b08600; --cv-wm-red: #d23a4a; --cv-wm-blue: #2a7fd0; --cv-wm-purple: #8a55c8; --cv-wm-alpha: .8; --cv-txt-tank: #2a5fc0; --cv-txt-healer: #23803f; --cv-txt-dps: #b8342b;
 }
 * { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }
@@ -155,6 +155,35 @@ main { display: flex; flex-direction: column; min-height: 0; background: var(--s
 .drop code { color: var(--dim); }
 .drop .note { max-width: 560px; line-height: 1.8; font-size: 12.5px; }
 #progress { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; background: var(--accent); transition: width .1s; }
+
+/* ---------- view tabs & rotation lanes ---------- */
+.vtabs { display: flex; gap: 18px; padding: 0 18px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.vtabs button { height: 34px; padding: 0 0 2px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--faint); font-size: 12.5px; margin-bottom: -1px; }
+.vtabs button:hover { background: transparent; color: var(--ink); }
+.vtabs button.on { color: var(--ink); font-weight: 700; border-bottom-color: var(--accent); }
+.lanes { position: relative; display: none; border-top: 1px solid var(--line); background: var(--bg); }
+body.view-rot .lanes { display: block; }
+#lanes { display: block; cursor: pointer; touch-action: none; }
+.lanetip { position: absolute; z-index: 6; pointer-events: none; padding: 6px 10px; background: var(--raise); border: 1px solid var(--line-2); box-shadow: var(--pop-shadow); font-size: 12px; white-space: nowrap; }
+.lanetip b { display: block; color: var(--ink); }
+.lanetip span { color: var(--dim); font-size: 11.5px; }
+.rotonly { display: none; }
+body.view-rot .rotonly { display: block; }
+body.view-rot [data-fold=verdict], body.view-rot [data-fold=hits], body.view-rot [data-fold=recap], body.view-rot [data-fold=issues] { display: none; }
+.rhead, .rrow { display: grid; grid-template-columns: minmax(0, 1fr) 76px 42px 32px 44px 44px; gap: 6px; align-items: center; }
+.rhead { color: var(--faint); font-size: 11px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.rhead span, .rrow > span:not(:first-child) { text-align: right; }
+.rrow { padding: 7px 6px 7px 4px; margin: 0 -6px 0 -4px; border-left: 2px solid transparent; cursor: pointer; font-size: 12.5px; }
+.rrow:hover { background: var(--hover); }
+.rrow.sel { border-left-color: var(--accent); background: var(--sel); }
+.rrow .t { font-size: 14px; color: var(--ink); }
+.rrow .up { display: grid; gap: 3px; }
+.rrow .up .bar { display: block; height: 3px; background: var(--track); }
+.rrow .up .bar i { display: block; height: 100%; background: var(--accent); }
+.rrow .now.low { color: var(--warn); }
+.rrow .who-c { margin: 0; overflow: hidden; }
+.rrow .who-c i, .who-c i { flex: none; }
+.rnote { margin-top: 12px; line-height: 1.7; }
 
 /* ---------- playback bar ---------- */
 .controls { display: flex; align-items: center; gap: 6px; padding: 9px 16px; border-top: 1px solid var(--line); background: var(--bg); }
@@ -375,6 +404,7 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
   </header>
   <aside><div class="roombar" id="roombar"></div><div id="pulls"></div></aside>
   <main>
+    <div class="vtabs" id="vtabs"><button data-v="cause" class="on">原因分析</button><button data-v="rot">スキル回し</button></div>
     <div class="stage" id="stage">
       <canvas id="cv"></canvas>
       <div class="hud"><div class="mech" id="mech"></div><div class="boss" id="boss"></div></div>
@@ -388,6 +418,7 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
       </div>
       <div id="progress"></div>
     </div>
+    <div class="lanes" id="lanesWrap"><canvas id="lanes"></canvas><div class="lanetip" id="laneTip" hidden></div></div>
     <div class="controls">
       <button id="play">▶</button>
       <div class="speedwrap"><button id="speedBtn" title="再生速度" aria-haspopup="true">×1</button>
@@ -401,6 +432,8 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
   </main>
   <nav class="mtabs" id="mtabs"><button data-tab="info" class="on">判定・詳細</button><button data-tab="list">トライ一覧</button></nav>
   <div class="right" id="right">
+    <details class="fold rotonly" data-fold="rot" open><summary>スキル回し<span id="rotTitle"></span></summary>
+      <div class="fold-b" id="rot"><div class="note">トライを選ぶと、GCD 稼働率と使ったスキルが表示されます。</div></div></details>
     <details class="fold" data-fold="verdict" open><summary>判定<span id="verdictTitle"></span></summary>
       <div class="fold-b verdict" id="verdict"><div class="note">ログを開くとトライごとの判定が表示されます。</div></div></details>
     <details class="fold" data-fold="party" open><summary>パーティ</summary>
@@ -657,14 +690,14 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
     constructor(opts) {
       this.opts = opts || {};
       this.onPull = this.opts.onPull || (() => {});
-      this.names = {}; this.nids = {}; this.jobs = {}; this.pets = new Set();
+      this.names = {}; this.nids = {}; this.jobs = {}; this.pets = new Set(); this.owner = {};
       this.party = []; this.zone = null; this.zoneId = null;
       this.cur = null; this.armed = false; this.pulls = [];
     }
     rel(t) { return t - this.cur.t0; }
     newPull(t, raw) {
       this.cur = {
-        waymarks: Object.assign({}, this.waymarks || {}), zoneId: this.zoneId, t0: t, startLocal: raw ? raw.slice(0, 19).replace('T', ' ') : '', zone: this.zone, party: this.party.slice(), pos: {}, events: [], deaths: [], casts: [],
+        waymarks: Object.assign({}, this.waymarks || {}), zoneId: this.zoneId, t0: t, startLocal: raw ? raw.slice(0, 19).replace('T', ' ') : '', zone: this.zone, party: this.party.slice(), pos: {}, events: [], deaths: [], casts: [], pacts: [], pcasts: [],
         status: [], marks: [], tethers: [], enemies: {}, end: null, endReason: null, index: this.pulls.length + 1,
       };
     }
@@ -733,7 +766,7 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
           this.names[id] = p[3];
           if (p[9] && p[9] !== '0') this.nids[id] = p[9];
           if (isPlayerId(id)) this.jobs[id] = JOBS[hex(p[4])] || p[4];
-          else if (isPlayerId(p[6])) this.pets.add(id);
+          else if (isPlayerId(p[6])) { this.pets.add(id); this.owner[id] = p[6]; }
           else if (c && isNpcId(id)) {
             const mhp = int(p[12]);
             c.enemies[id] = { name: p[3], nid: p[9] || '', maxhp: mhp, added: t - c.t0 };
@@ -770,7 +803,32 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
           const thp = int(p[24]), tmhp = int(p[25]);
           this.addPos(tid, t, num(p[30]), num(p[31]), num(p[33]), thp, tmhp);
           this.addPos(sid, t, num(p[40]), num(p[41]), num(p[43]), int(p[34]), int(p[35]));
-          if (!isNpcId(sid) || this.pets.has(sid)) return;
+          if (!isNpcId(sid) || this.pets.has(sid)) {
+            // party actions (pets count as their owner): what was used when, damage dealt and healing done
+            const who = this.pets.has(sid) ? this.owner[sid] : sid;
+            if (!party.includes(who)) return;
+            let dmg = 0, heal = 0, selfHeal = 0, crit = false;
+            for (let k = 8; k < 24; k += 2) {
+              const fl = p[k];
+              if (!fl || fl === '0') continue;
+              const f = parseInt(fl, 16), low = f & 0xff;
+              if (low === 0x03) { dmg += decodeDamage(p[k + 1]); if (f & 0x2000) crit = true; }
+              else if (low === 0x04) {
+                // 0x8000 in the value: the effect lands on the user (e.g. a self-heal attached to an attack)
+                if (parseInt(p[k + 1], 16) & 0x8000) selfHeal += decodeDamage(p[k + 1]); else heal += decodeDamage(p[k + 1]);
+              }
+            }
+            const tgt = tid === 'E0000000' ? null : tid;
+            const a = { t: t - cur.t0, src: who, id: p[4], name: p[5], tgt, dmg, crit: crit ? 1 : 0, seq: p[44] || '', idx: int(p[45]) };
+            if (who !== sid) a.pet = 1;
+            // healing: [target, amount] pairs (the target's own line for party heals, the user for self-heals)
+            const heals = [];
+            if (heal && tgt) heals.push([tgt, heal]);
+            if (selfHeal) heals.push([sid, selfHeal]);
+            if (heals.length) a.heals = heals;
+            cur.pacts.push(a);
+            return;
+          }
           if (!cur.enemies[sid]) cur.enemies[sid] = { name: p[3], nid: this.nids[sid] || '', maxhp: int(p[35]) };
           const targetless = tid === 'E0000000' || tid === '';
           if (!targetless && !party.includes(tid)) return;
@@ -797,6 +855,7 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
           return;
         case '20':
           this.addPos(p[2], t, num(p[9]), num(p[10]), num(p[12]));
+          if (party.includes(p[2])) cur.pcasts.push({ t: t - cur.t0, src: p[2], id: p[4], dur: num(p[8]) });
           if (isNpcId(p[2]) && !this.pets.has(p[2])) {
             cur.casts.push({ t: t - cur.t0, src: p[2], srcName: p[3], id: p[4], name: p[5], dur: num(p[8]),
               tgt: p[6], x: num(p[9]), y: num(p[10]), h: num(p[12]) });
@@ -1515,7 +1574,93 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
     return pull;
   }
 
-  const api = { isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
+  // ---------- rotation: GCD uptime and which actions were used when ----------
+  // table: data/pactions.json {id hex: [name, isGcd, cast100ms, recast100ms]}
+  function rotation(pull, table) {
+    if (pull._rot && pull._rot.table === table) return pull._rot;
+    const acts = pull.pacts || [];
+    const T = (id) => (table ? table[normHex(id)] : null);
+    // downtime: stretches where nobody damaged an enemy (untargetable boss, transitions)
+    const hitsT = acts.filter((a) => a.dmg > 0 && a.tgt && isNpcId(a.tgt)).map((a) => a.t).sort((x, y) => x - y);
+    const down = [];
+    for (let i = 1; i < hitsT.length; i++) if (hitsT[i] - hitsT[i - 1] > 6000) down.push([hitsT[i - 1] + 2500, hitsT[i] - 2500]);
+    const start = hitsT.length ? Math.max(0, hitsT[0] - 2500) : 0, end = pull.end;
+    const players = {};
+    for (const id of pull.party) {
+      const mine = acts.filter((a) => a.src === id);
+      // one entry per use (an AoE writes one line per target)
+      const uses = [];
+      const seen = new Set();
+      for (const a of mine) {
+        const key = a.seq ? a.seq : a.id + '@' + a.t;
+        if (seen.has(key)) { const u = uses[uses.length - 1]; if (u && u.key === key) { u.dmg += a.dmg; } continue; }
+        seen.add(key);
+        uses.push({ key, t: a.t, id: a.id, name: a.name, pet: !!a.pet, dmg: a.dmg });
+      }
+      const gcds = [], ogcds = [];
+      for (const u of uses) {
+        if (isAuto(u.name) || normHex(u.id) === '7') continue;
+        const row = T(u.id);
+        const item = /^item_/i.test(u.name);
+        const name = item ? 'アイテム' : row ? row[0] : u.name;
+        if (row && row[1] && !u.pet) {
+          const c = (pull.pcasts || []).filter((x) => x.src === id && x.id === u.id && x.t <= u.t && x.t >= u.t - (x.dur || 0) * 1000 - 1500).pop();
+          gcds.push({ t: c ? c.t : u.t, done: u.t, cast: c ? u.t - c.t : 0, id: u.id, name, recast: row[3] });
+        } else ogcds.push({ t: u.t, id: u.id, name, pet: u.pet, item });
+      }
+      gcds.sort((x, y) => x.t - y.t);
+      // the player's GCD from the spacing of back-to-back GCDs (2.5 s scaled by skill/spell speed)
+      const iv = [];
+      for (let i = 1; i < gcds.length; i++) { const d = gcds[i].t - gcds[i - 1].t; if (d >= 1400 && d <= 3600) iv.push(d); }
+      iv.sort((x, y) => x - y);
+      const gcd = iv.length >= 5 ? iv[Math.floor(iv.length * 0.4)] : 2500;
+      for (let i = 0; i < gcds.length; i++) {
+        const g = gcds[i];
+        const base = g.recast && g.recast !== 25 ? g.recast * 100 * gcd / 2500 : gcd;
+        g.end = g.t + Math.max(base, g.cast + 100);
+        if (gcds[i + 1]) g.end = Math.min(g.end, gcds[i + 1].t);
+      }
+      // time the player could have been pressing buttons: alive, boss targetable
+      const deadIv = [];
+      for (const d of pull.deaths.filter((x) => x.id === id)) {
+        const back = (pull.pos[id] || []).find((x) => x[0] > d.t + 2000 && x[4] > 0);
+        deadIv.push([d.t, back ? back[0] : end]);
+      }
+      players[id] = { gcds, ogcds, gcd, dead: deadIv,
+        dmg: mine.reduce((n, a) => n + a.dmg, 0),
+        heal: mine.reduce((n, a) => n + (a.heals || []).reduce((m, h) => m + h[1], 0), 0) };
+    }
+    const r = { table, start, end, down, players };
+    Object.defineProperty(pull, '_rot', { value: r, enumerable: false, configurable: true, writable: true });
+    return r;
+  }
+  // GCD uptime of one player between from and to (ms): share of usable time covered by GCDs
+  function gcdUptime(rot, id, from, to) {
+    const P = rot.players[id];
+    if (!P) return null;
+    const a = Math.max(from, rot.start), b = Math.min(to, rot.end);
+    if (b <= a) return null;
+    // usable windows = [a,b] minus downtime minus dead time
+    let win = [[a, b]];
+    const cut = (iv) => {
+      const out = [];
+      for (const [x, y] of win) {
+        if (iv[1] <= x || iv[0] >= y) { out.push([x, y]); continue; }
+        if (iv[0] > x) out.push([x, iv[0]]);
+        if (iv[1] < y) out.push([iv[1], y]);
+      }
+      win = out;
+    };
+    for (const iv of rot.down) cut(iv);
+    for (const iv of P.dead) cut(iv);
+    const usable = win.reduce((n, [x, y]) => n + (y - x), 0);
+    if (usable < 1000) return null;
+    let covered = 0;
+    for (const g of P.gcds) for (const [x, y] of win) covered += Math.max(0, Math.min(g.end, y) - Math.max(g.t, x));
+    return { pct: Math.min(1, covered / usable), usable, covered, n: P.gcds.filter((g) => g.t >= a && g.t < b).length };
+  }
+
+  const api = { rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WipeScope = api;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -1539,7 +1684,7 @@ function refreshCV() {
     castTick: cssVar('--cv-cast'), shadow: cssVar('--cv-text-shadow'), aoeEdge: cssVar('--cv-aoe-edge'), dmg: cssVar('--cv-dmg'),
     bossRim: cssVar('--cv-boss-rim'), facing: cssVar('--cv-facing'), hpHi: cssVar('--cv-hp-hi'), hpMid: cssVar('--cv-hp-mid'), hpLo: cssVar('--cv-hp-lo'),
     shield: cssVar('--cv-shield'), mark: cssVar('--cv-mark'), wmYellow: cssVar('--cv-wm-yellow'),
-    wmRed: cssVar('--cv-wm-red'), wmBlue: cssVar('--cv-wm-blue'), wmPurple: cssVar('--cv-wm-purple'), wmAlpha: +cssVar('--cv-wm-alpha') || 0.55,
+    roleTxt: { tank: cssVar('--cv-txt-tank'), healer: cssVar('--cv-txt-healer'), dps: cssVar('--cv-txt-dps') }, wmRed: cssVar('--cv-wm-red'), wmBlue: cssVar('--cv-wm-blue'), wmPurple: cssVar('--cv-wm-purple'), wmAlpha: +cssVar('--cv-wm-alpha') || 0.55,
   });
 }
 refreshCV();
@@ -2606,6 +2751,7 @@ function selectPull(i, autoplay) {
     ARENA = a.arena;
     if (JSON.stringify(ARENA) !== prev) resize();
   }
+  if (state.view === 'rot') { sizeLanes(); rotKey = ''; }
   renderPullList();
   renderVerdict(); renderIssues(); renderRecap(); hitsKey = '';
   const p = state.pulls[i];
@@ -2891,6 +3037,209 @@ function tick(now) {
 }
 requestAnimationFrame(tick);
 
+// ---------- rotation view (GCD uptime, skills used, damage dealt, healing) ----------
+state.view = (() => { try { return localStorage.getItem('wipescope.view') === 'rot' ? 'rot' : 'cause'; } catch (e) { return 'cause'; } })();
+let PACT = null, pactState = 'none';
+function ensurePact() {
+  if (pactState !== 'none') return;
+  pactState = 'loading';
+  fetch('pactions.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status))))
+    .then((t) => { PACT = t; pactState = 'ready'; rotKey = ''; renderRot(); draw(); })
+    .catch(() => { pactState = 'failed'; rotKey = ''; renderRot(); });
+}
+function setView(v) {
+  state.view = v;
+  try { localStorage.setItem('wipescope.view', v); } catch (e) { /* ignore */ }
+  document.body.classList.toggle('view-rot', v === 'rot');
+  document.querySelectorAll('#vtabs button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
+  if (v === 'rot') ensurePact();
+  rotKey = ''; resize(); renderRot();
+}
+document.querySelectorAll('#vtabs button').forEach((b) => (b.onclick = () => setView(b.dataset.v)));
+const rotOf = (p) => (p && p.pacts && p.pacts.length ? WS.rotation(p, PACT) : null);
+const fmtN = (n) => (n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'k' : Math.round(n).toLocaleString());
+
+// right panel: one row per player
+let rotKey = '', rotLastT = -1e9;
+function renderRot() {
+  const el = $('#rot');
+  if (state.view !== 'rot') return;
+  const p = state.pulls[state.sel];
+  if (!p) return;
+  const R = rotOf(p);
+  const key = state.sel + '|' + state.anon + '|' + pactState + '|' + state.selPlayer;
+  if (key !== rotKey) {
+    rotKey = key; rotLastT = -1e9;
+    $('#rotTitle').textContent = '';
+    if (!R) { el.innerHTML = '<div class="note">このトライにはプレイヤーの行動の記録がありません（FF Logs から読み込んだトライや、以前の共有データ）。</div>'; return; }
+    if (pactState === 'loading' || pactState === 'none') { el.innerHTML = '<div class="note">スキルのデータを読み込んでいます…</div>'; return; }
+    const rows = p.party.map((id) => {
+      const P = R.players[id], job = p.jobs[id] || '?';
+      const all = WS.gcdUptime(R, id, 0, p.end);
+      return `<div class="rrow${state.selPlayer === id ? ' sel' : ''}" data-id="${id}">
+        <span class="who-c"><i style="background:${COLORS[roleOf(job)]}">${esc(jobKana(job))}</i>${esc(displayName(p, id).split(' ')[0])}</span>
+        <span class="up"><b class="t">${all ? (all.pct * 100).toFixed(1) : '—'}</b><i class="bar"><i style="width:${all ? (all.pct * 100).toFixed(1) : 0}%"></i></i></span>
+        <span class="t now" data-now="${id}">—</span>
+        <span class="t">${(P.gcd / 1000).toFixed(2)}</span>
+        <span class="t">${fmtN(P.dmg)}</span>
+        <span class="t">${fmtN(P.heal)}</span></div>`;
+    }).join('');
+    el.innerHTML = `<div class="rhead"><span></span><span>GCD稼働率</span><span title="再生位置までの30秒間の GCD 稼働率">直近</span><span>GCD</span><span>与ダメ</span><span>回復</span></div>${rows}
+      <div class="note rnote">GCD稼働率は、ボスを攻撃できる時間のうち GCD を回していた割合です（死亡中と、誰も攻撃していない時間を除く）。「直近」は再生位置までの30秒間の値です。GCD はスキル回しから推定した秒数、回復量はオーバーヒールを含みます。下のレーンで、いつ何を使ったかを確認できます。</div>`;
+    el.querySelectorAll('.rrow').forEach((d) => (d.onclick = () => { state.selPlayer = state.selPlayer === d.dataset.id ? null : d.dataset.id; rotKey = ''; renderRot(); draw(); }));
+  }
+  if (R && PACT && Math.abs(state.t - rotLastT) > 400) {
+    rotLastT = state.t;
+    el.querySelectorAll('[data-now]').forEach((s) => {
+      const u = WS.gcdUptime(R, s.dataset.now, state.t - 30000, state.t);
+      s.textContent = u ? (u.pct * 100).toFixed(0) + '%' : '—';
+      s.classList.toggle('low', !!u && u.pct < 0.85);
+    });
+  }
+}
+
+// lanes under the field: each player's GCDs (bars) and abilities (diamonds) around the playhead
+const lanesCv = $('#lanes'), lctx = lanesCv.getContext('2d');
+const LANE_H = 30, LANE_TOP = 18, LANE_BEFORE = 12000, LANE_AFTER = 8000;
+let laneGeo = null;
+function sizeLanes() {
+  const p = state.pulls[state.sel];
+  const n = p ? p.party.length : 8;
+  const w = lanesCv.parentElement.clientWidth, hgt = LANE_TOP + n * LANE_H + 4;
+  const dpr = window.devicePixelRatio || 1;
+  lanesCv.width = Math.max(1, w * dpr); lanesCv.height = hgt * dpr;
+  lanesCv.style.width = w + 'px'; lanesCv.style.height = hgt + 'px';
+  lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+function drawLanes() {
+  const p = state.pulls[state.sel];
+  const W = lanesCv.clientWidth, H = lanesCv.clientHeight;
+  lctx.clearRect(0, 0, W, H);
+  const R = rotOf(p);
+  if (!p || !R || !PACT) { laneGeo = null; return; }
+  const LW = W < 500 ? 64 : 104, t = state.t, from = t - LANE_BEFORE, to = t + LANE_AFTER;
+  const xs = (tm) => LW + (tm - from) / (to - from) * (W - LW - 6);
+  laneGeo = { LW, from, to, xs, W };
+  lctx.font = `11px ${CV.font}`; lctx.textBaseline = 'middle';
+  // time ruler
+  lctx.fillStyle = CV.label; lctx.textAlign = 'center';
+  for (let k = Math.ceil(from / 5000) * 5000; k <= to; k += 5000) {
+    if (k < 0) continue;
+    const x = xs(k);
+    lctx.fillRect(x, LANE_TOP - 4, 1, 4);
+    lctx.fillText(fmt(k).replace(/\.\d$/, ''), x, 8);
+  }
+  // downtime (boss not attackable) across all lanes
+  lctx.fillStyle = CV.grid;
+  for (const [a, b] of R.down) if (b > from && a < to) lctx.fillRect(xs(Math.max(a, from)), LANE_TOP, xs(Math.min(b, to)) - xs(Math.max(a, from)), H - LANE_TOP);
+  p.party.forEach((id, i) => {
+    const P = R.players[id], y = LANE_TOP + i * LANE_H, job = p.jobs[id] || '?', col = COLORS[roleOf(job)];
+    if (state.selPlayer === id) { lctx.fillStyle = CV.ring; lctx.fillRect(0, y, W, LANE_H); }
+    lctx.fillStyle = CV.track; lctx.fillRect(LW, y + LANE_H - 1, W - LW, 1);
+    // label
+    lctx.fillStyle = col; lctx.fillRect(4, y + 7, 16, 16);
+    lctx.fillStyle = '#fff'; lctx.textAlign = 'center'; lctx.font = `700 10px ${CV.font}`;
+    lctx.fillText(jobKana(job), 12, y + 15.5);
+    lctx.fillStyle = CV.ink; lctx.textAlign = 'left'; lctx.font = `11px ${CV.font}`;
+    lctx.fillText(displayName(p, id).split(' ')[0].slice(0, W < 500 ? 4 : 9), 25, y + 15.5);
+    // dead time
+    for (const [a, b] of P.dead) if (b > from && a < to) {
+      lctx.fillStyle = 'rgba(232,90,80,.16)';
+      lctx.fillRect(xs(Math.max(a, from)), y + 1, xs(Math.min(b, to)) - xs(Math.max(a, from)), LANE_H - 2);
+    }
+    // GCD bars
+    for (const g of P.gcds) {
+      if (g.end < from || g.t > to) continue;
+      const x0 = xs(Math.max(g.t, from)), x1 = xs(Math.min(g.end, to));
+      lctx.globalAlpha = g.t <= t ? 0.9 : 0.4;
+      lctx.fillStyle = col; lctx.fillRect(x0, y + 15, Math.max(1, x1 - x0 - 1), 12);
+      if (g.cast > 0) { lctx.fillStyle = 'rgba(255,255,255,.28)'; lctx.fillRect(x0, y + 15, Math.max(1, Math.min(xs(g.t + g.cast), x1) - x0 - 1), 3); }
+      lctx.globalAlpha = 1;
+      const wpx = x1 - x0 - 4;
+      if (wpx > 18) {
+        lctx.fillStyle = '#fff'; lctx.font = `10px ${CV.font}`;
+        let s = g.name; while (s.length > 1 && lctx.measureText(s).width > wpx) s = s.slice(0, -1);
+        lctx.fillText(s, x0 + 2, y + 21.5);
+      }
+    }
+    // abilities (oGCD) above the bars
+    let labelEnd = -1;
+    for (const o of P.ogcds) {
+      if (o.t < from || o.t > to) continue;
+      const x = xs(o.t);
+      lctx.globalAlpha = o.t <= t ? 1 : 0.45;
+      lctx.fillStyle = o.item ? CV.accent : o.pet ? CV.label : CV.ink;
+      lctx.beginPath(); lctx.moveTo(x, y + 3); lctx.lineTo(x + 4, y + 7); lctx.lineTo(x, y + 11); lctx.lineTo(x - 4, y + 7); lctx.closePath(); lctx.fill();
+      if (x > labelEnd + 4) {
+        lctx.font = `10px ${CV.font}`; lctx.fillStyle = CV.label;
+        const s = o.name.length > 8 ? o.name.slice(0, 8) + '…' : o.name;
+        lctx.fillText(s, x + 6, y + 7.5);
+        labelEnd = x + 6 + lctx.measureText(s).width;
+      }
+      lctx.globalAlpha = 1;
+    }
+  });
+  // playhead
+  lctx.fillStyle = CV.accent; lctx.fillRect(xs(t) - 1, LANE_TOP - 6, 2, H - LANE_TOP + 6);
+}
+function laneHit(ev) {
+  const p = state.pulls[state.sel], R = rotOf(p);
+  if (!laneGeo || !R) return null;
+  const r = lanesCv.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+  const i = Math.floor((y - LANE_TOP) / LANE_H);
+  if (i < 0 || i >= p.party.length || x < laneGeo.LW) return { tm: null };
+  const tm = laneGeo.from + (x - laneGeo.LW) / (laneGeo.W - laneGeo.LW - 6) * (laneGeo.to - laneGeo.from);
+  const P = R.players[p.party[i]], yin = y - LANE_TOP - i * LANE_H;
+  let item = null;
+  if (yin < 13) {
+    let best = 8;
+    for (const o of P.ogcds) { const d = Math.abs(laneGeo.xs(o.t) - x); if (d < best) { best = d; item = { kind: 'アビリティ', o }; } }
+  }
+  if (!item) { const g = P.gcds.find((q) => tm >= q.t && tm <= q.end); if (g) item = { kind: 'GCD', o: g }; }
+  return { tm, item, id: p.party[i], x, y };
+}
+lanesCv.addEventListener('pointerdown', (ev) => { const h = laneHit(ev); if (h && h.tm !== null) { unfollow(); seek(h.tm); } });
+lanesCv.addEventListener('pointermove', (ev) => {
+  const h = laneHit(ev), tip = $('#laneTip');
+  if (!h || !h.item) { tip.hidden = true; return; }
+  const o = h.item.o;
+  tip.innerHTML = `<b>${esc(o.name)}</b><span>${h.item.kind}${o.pet ? '（ペット）' : ''} · ${fmt(o.t)}${o.cast ? ` · 詠唱 ${(o.cast / 1000).toFixed(1)}秒` : ''}</span>`;
+  tip.hidden = false;
+  tip.style.left = Math.min(h.x + 12, laneGeo.W - 180) + 'px'; tip.style.top = (h.y + 14) + 'px';
+});
+lanesCv.addEventListener('pointerleave', () => { $('#laneTip').hidden = true; });
+setTimeout(() => { if (state.view === 'rot') setView('rot'); }, 0);
+
+// floating numbers: damage dealt on the enemy that took it, healing on the player who received it
+function drawRotFloaters(p, t) {
+  const acts = p.pacts || [];
+  if (!acts.length) return;
+  let lo = 0, hi = acts.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (acts[m].t < t - 1200) lo = m + 1; else hi = m; }
+  ctx.textAlign = 'center';
+  for (let i = lo; i < acts.length && acts[i].t <= t; i++) {
+    const a = acts[i], age = t - a.t, k = 1 - age / 1200;
+    const si = p.party.indexOf(a.src);
+    if (a.dmg > 0 && a.tgt && p.pos[a.tgt] && !WS.isAuto(a.name)) {
+      const q = posAt(p.pos[a.tgt], a.t);
+      if (q) {
+        ctx.globalAlpha = Math.max(0, k);
+        ctx.fillStyle = CV.roleTxt[roleOf(p.jobs[a.src])] || CV.ink;
+        ctx.font = `${a.crit ? 800 : 700} ${a.crit ? 13 : 11}px ${CV.font}`;
+        ctx.fillText(fmtN(a.dmg) + (a.crit ? '!' : ''), X(q.x + (si - 3.5) * 1.5), Y(q.y - 3 - age / 350));
+      }
+    }
+    for (const [tg, v] of a.heals || []) {
+      const q = p.party.includes(tg) ? posAt(p.pos[tg], a.t) : null;
+      if (!q) continue;
+      ctx.globalAlpha = Math.max(0, k);
+      ctx.fillStyle = CV.hpHi; ctx.font = `700 11px ${CV.font}`;
+      ctx.fillText('+' + fmtN(v), X(q.x + 1.6), Y(q.y - 2.2 - age / 450));
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
 // ---------- geometry ----------
 const cv = $('#cv'), ctx = cv.getContext('2d');
 let view = { s: 10, ox: 0, oy: 0, size: 600 };
@@ -2904,6 +3253,7 @@ function resize() {
   view = { s: size / span, size, ox: size / 2 - ARENA.x * (size / span), oy: size / 2 - ARENA.y * (size / span) };
   const tl = $('#tl');
   tl.width = tl.clientWidth * dpr; tl.height = 34 * dpr;
+  if (state.view === 'rot') sizeLanes();
   draw(); drawTimeline();
 }
 window.addEventListener('resize', resize);
@@ -3162,9 +3512,10 @@ function draw() {
     ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;
   }
-  // floating damage numbers
+  if (state.view === 'rot') { drawRotFloaters(p, t); drawLanes(); }
+  // floating damage numbers (damage taken; the rotation view shows damage dealt and healing instead)
   ctx.font = 'bold 11px sans-serif';
-  for (const g of a.groups) {
+  if (state.view !== 'rot') for (const g of a.groups) {
     const age = t - g.t;
     if (age < 0) break;
     if (age > 1200) continue;
@@ -3185,7 +3536,7 @@ function draw() {
   }).join('');
   $('#time').textContent = `${fmt(t)} / ${fmt(p.end)}`;
   renderParty(p, partyState);
-  renderHits(false);
+  if (state.view === 'rot') renderRot(); else renderHits(false);
 }
 
 function renderParty(p, ps) {
