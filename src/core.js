@@ -322,12 +322,27 @@
               }
             }
             const tgt = tid === 'E0000000' ? null : tid;
-            // an area heal / buff / mitigation that reached the party: where and how wide (once per use)
-            const fxa = PFX[normHex(p[4])];
-            // (it must reach someone other than the user: a self-only effect such as Salted Earth is not shown)
-            if (fxa && party.includes(tid) && (tid !== sid || heal > 0) && tid !== who && !cur.pfx.some((e) => e.seq && e.seq === p[44])) {
+            // heals, barriers, mitigation and buffs on the map at the moment they were used (once per use)
+            const aid = normHex(p[4]), fxa = PFX[aid], nm = p[5];
+            const seen = () => cur.pfx.some((e) => e.seq && e.seq === p[44]);
+            if (CHANNEL_FX[aid]) {
+              // lasts while the user stays put: follows the user, ended by movement
+              if (!cur.gzones.some((z) => z.src === who && z.id === aid && Math.abs(z.t - (t - cur.t0)) < 1500)) {
+                cur.gzones.push({ t: t - cur.t0, src: who, id: aid, x: num(p[40]), y: num(p[41]), h: num(p[43]), chan: 1 });
+              }
+            } else if (MIT_INFO[nm] === 'boss') {
+              // Reprisal / Feint / Addle: around the user (area) or on the enemy
+              if (!seen()) {
+                const ex = fxa ? num(p[40]) : num(p[30]), ey = fxa ? num(p[41]) : num(p[31]);
+                if (ex !== null && ey !== null) cur.pfx.push({ t: t - cur.t0, src: who, id: aid, name: nm, seq: p[44] || '', x: ex, y: ey, r: fxa ? fxa[0] : 0, tgt: fxa ? null : tid, boss: 1 });
+              }
+            } else if (fxa && party.includes(tid) && tid !== who && !seen()) {
+              // area: must reach someone other than the user (a self-only effect such as Salted Earth is not shown)
               const tx = fxa[1] ? num(p[30]) : num(p[40]), ty = fxa[1] ? num(p[31]) : num(p[41]);
-              if (tx !== null && ty !== null) cur.pfx.push({ t: t - cur.t0, src: who, id: normHex(p[4]), name: p[5], seq: p[44] || '', x: tx, y: ty, r: fxa[0] });
+              if (tx !== null && ty !== null) cur.pfx.push({ t: t - cur.t0, src: who, id: aid, name: nm, seq: p[44] || '', x: tx, y: ty, r: fxa[0] });
+            } else if (!fxa && party.includes(tid) && dmg === 0 && (heal > 0 || MIT_INFO[nm] || SUPPORT_ACTIONS.has(nm)) && !isAuto(nm) && !seen()) {
+              // single target (or the user's own) heal / mitigation: a small ring on that player
+              cur.pfx.push({ t: t - cur.t0, src: who, id: aid, name: nm, seq: p[44] || '', x: num(p[30]), y: num(p[31]), r: 0, tgt: tid });
             }
             const endOf = GROUND_END[normHex(p[4])];
             if (endOf && !cur.gzEnds.some((e) => e.src === who && e.of === endOf && Math.abs(e.t - (t - cur.t0)) < 500)) cur.gzEnds.push({ t: t - cur.t0, src: who, of: endOf });
@@ -1100,6 +1115,17 @@
     '1D0F': { name: 'アーサリースター', r: 20, dur: 20000, mature: 10000 },
     '6506': { name: 'リタージー・オブ・ベル', r: 20, dur: 20000 },
   };
+  // effects that last while the user stays put (they end when the user moves): drawn following the user
+  const CHANNEL_FX = {
+    '1CD9': { name: 'パッセージ・オブ・アームズ', r: 8, cone: 120, back: true, max: 18000 },
+    E1D: { name: '運命の輪', r: 30, max: 18000 },
+  };
+  // status names whose area is that of a differently named action (member copies are rebuilt from statuses)
+  const STATUS_AREA = { 怒濤の計: 30, 鼓舞: 20, 'ニュートラルセクト［バリア］': 20, セラフィックヴェール: 30, 'テンパランス：効果': 30 };
+  // actions shown on their target even though they are not in the mitigation list (no heal number of their own)
+  const SUPPORT_ACTIONS = new Set(['テンパランス', 'インターベンション', 'かばう', 'ナイトの加護', 'オブレーション', 'ブラックナイト', 'ハート・オブ・コランダム',
+    'ハート・オブ・ストーン', 'ブラッドウィップ', 'アクアヴェール', 'エクザルテーション', 'ハイマ', 'タウロコレ', 'クラーシス', 'ディヴァインベニゾン',
+    'アスペクト・ベネフィク', 'エウクラシア・ディアグノシス', 'セラフィックヴェール', 'Rampart', 'Intervention']);
   // actions that end a placed effect early (Earthly Star detonations, the bell's last ring)
   const GROUND_END = { '2084': '1D0F', '1D10': '1D0F', '1D11': '1D0F', '6508': '6506' };
 
@@ -1127,11 +1153,28 @@
       pull.pfx = [];
       for (const u of uses.values()) {
         const a = u.a, id = normHex(a.id), fx = PFX[id];
-        if (!fx) continue;
-        const others = [...u.tg].filter((x) => x !== a.src && pull.party.includes(x));
-        if (!others.length) continue;
-        const c = posOf(fx[1] ? (pull.party.includes(u.first) ? u.first : others[0]) : a.src, a.t);
-        if (c) pull.pfx.push({ t: a.t, src: a.src, id, name: a.name, seq: a.seq || '', x: c.x, y: c.y, r: fx[0] });
+        if (CHANNEL_FX[id]) {
+          const c = posOf(a.src, a.t), s0 = sampleAt(pull.pos[a.src], a.t);
+          if (c && !(pull.gzones || []).some((z) => z.src === a.src && z.id === id && Math.abs(z.t - a.t) < 1500)) (pull.gzones = pull.gzones || []).push({ t: a.t, src: a.src, id, x: c.x, y: c.y, h: s0 ? s0[3] : 0, chan: 1 });
+          continue;
+        }
+        if (MIT_INFO[a.name] === 'boss') {
+          const c = fx ? posOf(a.src, a.t) : (u.first ? posOf(u.first, a.t) : null);
+          if (c) pull.pfx.push({ t: a.t, src: a.src, id, name: a.name, seq: a.seq || '', x: c.x, y: c.y, r: fx ? fx[0] : 0, tgt: fx ? null : u.first, boss: 1 });
+          continue;
+        }
+        if (fx) {
+          const others = [...u.tg].filter((x) => x !== a.src && pull.party.includes(x));
+          if (!others.length) continue;
+          const c = posOf(fx[1] ? (pull.party.includes(u.first) ? u.first : others[0]) : a.src, a.t);
+          if (c) pull.pfx.push({ t: a.t, src: a.src, id, name: a.name, seq: a.seq || '', x: c.x, y: c.y, r: fx[0] });
+          continue;
+        }
+        const tg = u.first;
+        if (tg && pull.party.includes(tg) && !(a.dmg > 0) && (u.heal || MIT_INFO[a.name] || SUPPORT_ACTIONS.has(a.name)) && !isAuto(a.name)) {
+          const c = posOf(tg, a.t);
+          if (c) pull.pfx.push({ t: a.t, src: a.src, id, name: a.name, seq: a.seq || '', x: c.x, y: c.y, r: 0, tgt: tg });
+        }
       }
       // without the actions (a member's copy of a share): rebuild from buff records — one ring per
       // party mitigation / shield that one person gave to several people at once
@@ -1142,17 +1185,38 @@
           const kind = MIT_INFO[st.name];
           if (kind !== 'party' && kind !== 'shield') continue;
           const base = st.name.replace(/：効果$|［バリア］$/, '');
-          const r = PFX_NAMES[base] || PFX_NAMES[st.name];
-          if (!r) continue;
+          // placed effects (Sacred Soil ...) are rebuilt as placed circles below, not as rings
+          if (Object.values(GROUND_FX).some((f) => f.name === base) || /Sacred Soil/.test(st.name)) continue;
+          const r = STATUS_AREA[st.name] || PFX_NAMES[base] || PFX_NAMES[st.name] || 0;
           // one use = the same giver and effect within a few seconds (people who walk in later get it later)
           let g = groups.find((x) => x.src === st.src && x.base === base && st.t - x.t < 5000);
           if (!g) { g = { t: st.t, src: st.src, base, r, tg: new Set() }; groups.push(g); }
           g.tg.add(st.tgt);
         }
         for (const g of groups) {
-          if (g.tg.size < 2) continue;
-          const c = posOf(g.src, g.t);
-          if (c) pull.pfx.push({ t: g.t, src: g.src, id: '', name: g.base, seq: '', x: c.x, y: c.y, r: g.r });
+          const chanId = Object.keys(CHANNEL_FX).find((k) => CHANNEL_FX[k].name === g.base);
+          if (chanId) {
+            const c = posOf(g.src, g.t), s0 = sampleAt(pull.pos[g.src], g.t);
+            if (c) (pull.gzones = pull.gzones || []).push({ t: g.t, src: g.src, id: chanId, x: c.x, y: c.y, h: s0 ? s0[3] : 0, chan: 1, est: 1 });
+            continue;
+          }
+          // given to three or more people at once but with no known range: an area effect of the usual 20y
+          if (!g.r && g.tg.size >= 3) g.r = 20;
+          if (g.tg.size >= 2 && g.r) {
+            const c = posOf(g.src, g.t);
+            if (c) pull.pfx.push({ t: g.t, src: g.src, id: '', name: g.base, seq: '', x: c.x, y: c.y, r: g.r });
+          } else {
+            for (const tg of g.tg) { const c = posOf(tg, g.t); if (c) pull.pfx.push({ t: g.t, src: g.src, id: '', name: g.base, seq: '', x: c.x, y: c.y, r: 0, tgt: tg }); }
+          }
+        }
+        // debuffs the party put on the enemy (Reprisal, Feint, Addle)
+        const bossDone = [];
+        for (const st of pull.status) {
+          if (!st.on || !pull.party.includes(st.src) || MIT_INFO[st.name] !== 'boss') continue;
+          if (bossDone.some((x) => x.src === st.src && x.name === st.name && st.t - x.t < 3000)) continue;
+          bossDone.push({ src: st.src, name: st.name, t: st.t });
+          const c = posOf(st.tgt, st.t);
+          if (c) pull.pfx.push({ t: st.t, src: st.src, id: '', name: st.name, seq: '', x: c.x, y: c.y, r: 0, tgt: st.tgt, boss: 1 });
         }
       }
       pull.pfx.sort((x, y) => x.t - y.t);
@@ -1162,7 +1226,7 @@
       for (const u of uses.values()) { const of = GROUND_END[normHex(u.a.id)]; if (of) pull.gzEnds.push({ t: u.a.t, src: u.a.src, of }); }
     }
     if (!pull.gzones) pull.gzones = [];
-    if (!acts.length && !pull.gzones.length) {
+    if (!acts.length && !pull.gzones.some((z) => !z.chan)) {
       const soil = pull.status.filter((st) => st.on && /野戦治療の陣：効果|Sacred Soil/.test(st.name) && pull.party.includes(st.src));
       for (const st of soil) {
         if (pull.gzones.some((z) => z.src === st.src && z.id === 'BC' && st.t - z.t < 18000)) continue;
@@ -1278,7 +1342,7 @@
     return { pct: Math.min(1, covered / usable), usable, covered, n: P.gcds.filter((g) => g.t >= a && g.t < b).length };
   }
 
-  const api = { backfill, GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
+  const api = { CHANNEL_FX, backfill, GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WipeScope = api;
 })(typeof window !== 'undefined' ? window : globalThis);
