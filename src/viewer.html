@@ -154,7 +154,7 @@ function refreshCV() {
     castTick: cssVar('--cv-cast'), shadow: cssVar('--cv-text-shadow'), aoeEdge: cssVar('--cv-aoe-edge'), dmg: cssVar('--cv-dmg'),
     bossRim: cssVar('--cv-boss-rim'), facing: cssVar('--cv-facing'), hpHi: cssVar('--cv-hp-hi'), hpMid: cssVar('--cv-hp-mid'), hpLo: cssVar('--cv-hp-lo'),
     shield: cssVar('--cv-shield'), mark: cssVar('--cv-mark'), wmYellow: cssVar('--cv-wm-yellow'),
-    roleTxt: { tank: cssVar('--cv-txt-tank'), healer: cssVar('--cv-txt-healer'), dps: cssVar('--cv-txt-dps') }, wmRed: cssVar('--cv-wm-red'), wmBlue: cssVar('--cv-wm-blue'), wmPurple: cssVar('--cv-wm-purple'), wmAlpha: +cssVar('--cv-wm-alpha') || 0.55,
+    enemyBar: cssVar('--cv-enemy-bar'), enemyFill: cssVar('--cv-enemy-fill'), roleTxt: { tank: cssVar('--cv-txt-tank'), healer: cssVar('--cv-txt-healer'), dps: cssVar('--cv-txt-dps') }, wmRed: cssVar('--cv-wm-red'), wmBlue: cssVar('--cv-wm-blue'), wmPurple: cssVar('--cv-wm-purple'), wmAlpha: +cssVar('--cv-wm-alpha') || 0.55,
   });
 }
 refreshCV();
@@ -1570,7 +1570,7 @@ function renderRot() {
 
 // lanes under the field: each player's GCDs (bars) and abilities (diamonds) around the playhead
 const lanesCv = $('#lanes'), lctx = lanesCv.getContext('2d');
-const LANE_H = 30, LANE_TOP = 18, LANE_BEFORE = 12000, LANE_AFTER = 8000;
+const LANE_H = 30, LANE_RULER = 18, ENEMY_H = 40, LANE_TOP = LANE_RULER + ENEMY_H, LANE_BEFORE = 12000, LANE_AFTER = 8000;
 let laneGeo = null;
 function sizeLanes() {
   const p = state.pulls[state.sel];
@@ -1580,6 +1580,24 @@ function sizeLanes() {
   lanesCv.width = Math.max(1, w * dpr); lanesCv.height = hgt * dpr;
   lanesCv.style.width = w + 'px'; lanesCv.style.height = hgt + 'px';
   lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+// the enemy's mechanics for the lane view: cast bars, plus attacks that landed without a cast
+function enemyItems(p, a) {
+  if (p._enemyItems) return p._enemyItems;
+  const items = [];
+  for (const c of p.casts) {
+    if (WS.isAuto(c.name)) continue;
+    const dur = Math.max(0, (c.dur || 0) * 1000);
+    items.push({ t: c.t, end: c.t + Math.max(dur, 600), name: c.name, src: c.srcName, cast: dur });
+  }
+  const castEnd = (g) => items.some((c) => c.name === g.name && g.t >= c.t - 500 && g.t <= c.end + 1500);
+  for (const g of mergeSameMoment(a.groups.filter((x) => x.hits.some((h) => h.dmg > 0) && !WS.isAuto(x.name)))) {
+    if (castEnd(g)) continue;
+    items.push({ t: g.t, end: g.t + 600, name: g.name, src: p.enemies[g.src] ? p.enemies[g.src].name : '', cast: 0, hit: new Set(g.hits.map((h) => h.tgt)).size });
+  }
+  items.sort((x, y) => x.t - y.t);
+  Object.defineProperty(p, '_enemyItems', { value: items, enumerable: false, configurable: true });
+  return items;
 }
 function drawLanes() {
   const p = state.pulls[state.sel];
@@ -1596,12 +1614,42 @@ function drawLanes() {
   for (let k = Math.ceil(from / 5000) * 5000; k <= to; k += 5000) {
     if (k < 0) continue;
     const x = xs(k);
-    lctx.fillRect(x, LANE_TOP - 4, 1, 4);
+    lctx.fillRect(x, LANE_RULER - 4, 1, 4);
     lctx.fillText(fmt(k).replace(/\.\d$/, ''), x, 8);
   }
   // downtime (boss not attackable) across all lanes
   lctx.fillStyle = CV.grid;
-  for (const [a, b] of R.down) if (b > from && a < to) lctx.fillRect(xs(Math.max(a, from)), LANE_TOP, xs(Math.min(b, to)) - xs(Math.max(a, from)), H - LANE_TOP);
+  for (const [a, b] of R.down) if (b > from && a < to) lctx.fillRect(xs(Math.max(a, from)), LANE_RULER, xs(Math.min(b, to)) - xs(Math.max(a, from)), H - LANE_RULER);
+  // enemy lane: two rows so overlapping mechanics stay readable
+  const ey = LANE_RULER;
+  lctx.fillStyle = CV.ring; lctx.fillRect(0, ey, W, ENEMY_H - 2);
+  lctx.fillStyle = CV.label; lctx.textAlign = 'left'; lctx.font = `700 11px ${CV.font}`;
+  lctx.fillText('敵', 8, ey + ENEMY_H / 2);
+  const rowEnd = [-1, -1];
+  laneGeo.enemy = [];
+  for (const it of enemyItems(p, state.analyses[state.sel])) {
+    if (it.end < from || it.t > to) continue;
+    const x0 = xs(Math.max(it.t, from)), x1 = Math.max(x0 + 4, xs(Math.min(it.end, to)));
+    lctx.font = `10.5px ${CV.font}`;
+    const label = it.name, lw = lctx.measureText(label).width;
+    let row = rowEnd[0] < x0 ? 0 : rowEnd[1] < x0 ? 1 : (rowEnd[0] <= rowEnd[1] ? 0 : 1);
+    const ry = ey + 3 + row * 18;
+    lctx.globalAlpha = it.t <= t ? 1 : 0.5;
+    if (it.cast > 0) {
+      lctx.fillStyle = CV.enemyBar; lctx.fillRect(x0, ry, x1 - x0, 15);
+      // progress of a cast in flight
+      if (it.t <= t && t < it.end) { lctx.fillStyle = CV.enemyFill; lctx.fillRect(x0, ry, xs(t) - x0, 15); }
+    } else {
+      lctx.fillStyle = CV.enemyFill;
+      lctx.beginPath(); lctx.moveTo(x0 - 4, ry + 2); lctx.lineTo(x0 + 4, ry + 2); lctx.lineTo(x0, ry + 9); lctx.closePath(); lctx.fill();
+    }
+    lctx.fillStyle = CV.ink; lctx.textBaseline = 'middle';
+    const tx = it.cast > 0 ? x0 + 3 : x0 + 6;
+    lctx.fillText(label, tx, ry + 8);
+    lctx.globalAlpha = 1;
+    rowEnd[row] = Math.max(x1, tx + lw) + 4;
+    laneGeo.enemy.push({ x0: x0 - 4, x1: Math.max(x1, tx + lw), y0: ry, y1: ry + 16, it });
+  }
   p.party.forEach((id, i) => {
     const P = R.players[id], y = LANE_TOP + i * LANE_H, job = p.jobs[id] || '?', col = COLORS[roleOf(job)];
     if (state.selPlayer === id) { lctx.fillStyle = CV.ring; lctx.fillRect(0, y, W, LANE_H); }
@@ -1650,15 +1698,20 @@ function drawLanes() {
     }
   });
   // playhead
-  lctx.fillStyle = CV.accent; lctx.fillRect(xs(t) - 1, LANE_TOP - 6, 2, H - LANE_TOP + 6);
+  lctx.fillStyle = CV.accent; lctx.fillRect(xs(t) - 1, LANE_RULER - 6, 2, H - LANE_RULER + 6);
 }
 function laneHit(ev) {
   const p = state.pulls[state.sel], R = rotOf(p);
   if (!laneGeo || !R) return null;
   const r = lanesCv.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
-  const i = Math.floor((y - LANE_TOP) / LANE_H);
-  if (i < 0 || i >= p.party.length || x < laneGeo.LW) return { tm: null };
+  if (x < laneGeo.LW) return { tm: null };
   const tm = laneGeo.from + (x - laneGeo.LW) / (laneGeo.W - laneGeo.LW - 6) * (laneGeo.to - laneGeo.from);
+  if (y >= LANE_RULER && y < LANE_TOP) {
+    const e = (laneGeo.enemy || []).find((q) => x >= q.x0 && x <= q.x1 && y >= q.y0 && y <= q.y1);
+    return { tm, item: e ? { kind: 'enemy', o: e.it } : null, x, y };
+  }
+  const i = Math.floor((y - LANE_TOP) / LANE_H);
+  if (i < 0 || i >= p.party.length) return { tm: y < LANE_RULER ? tm : null };
   const P = R.players[p.party[i]], yin = y - LANE_TOP - i * LANE_H;
   let item = null;
   if (yin < 13) {
@@ -1673,7 +1726,9 @@ lanesCv.addEventListener('pointermove', (ev) => {
   const h = laneHit(ev), tip = $('#laneTip');
   if (!h || !h.item) { tip.hidden = true; return; }
   const o = h.item.o;
-  tip.innerHTML = `<b>${esc(o.name)}</b><span>${h.item.kind}${o.pet ? '（ペット）' : ''} · ${fmt(o.t)}${o.cast ? ` · 詠唱 ${(o.cast / 1000).toFixed(1)}秒` : ''}</span>`;
+  tip.innerHTML = h.item.kind === 'enemy'
+    ? `<b>${esc(o.name)}</b><span>${esc(o.src || '敵')} · ${fmt(o.t)}${o.cast ? ` · 詠唱 ${(o.cast / 1000).toFixed(1)}秒` : ''}${o.hit ? ` · ${o.hit}人に命中` : ''}</span>`
+    : `<b>${esc(o.name)}</b><span>${h.item.kind}${o.pet ? '（ペット）' : ''} · ${fmt(o.t)}${o.cast ? ` · 詠唱 ${(o.cast / 1000).toFixed(1)}秒` : ''}</span>`;
   tip.hidden = false;
   tip.style.left = Math.min(h.x + 12, laneGeo.W - 180) + 'px'; tip.style.top = (h.y + 14) + 'px';
 });
