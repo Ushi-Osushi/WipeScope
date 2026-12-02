@@ -1799,6 +1799,7 @@ function ensureNames() {
   }).catch(() => { namesState = 'failed'; });
 }
 function analyzeAll() {
+  setTimeout(updateViewTabs, 0);
   for (const p of state.pulls) { if (namesState === 'none' && WS.needsNames(p)) ensureNames(); WS.localize(p); }
   if (typeof S !== 'undefined' && S.hosting) for (const p of state.pulls) enqueueShare(p);
   if (typeof P !== 'undefined' && P.host) for (const p of state.pulls) if (!p._sent && P.conns.length) broadcastPull(p);
@@ -2182,6 +2183,13 @@ function roomUrl(extra) {
   u.search = ''; u.hash = 'r=' + S.room + (extra || '');
   return u.toString();
 }
+// what members receive: the player-action data behind the rotation view stays with the host
+// (comparing members' GCD uptime can strain a static, so it is never shared)
+function sharedCopy(p, anon) {
+  const q = anon ? anonPull(p) : Object.assign({}, p);
+  delete q.pacts; delete q.pcasts;
+  return q;
+}
 function anonPull(p) {
   const q = JSON.parse(JSON.stringify(p));
   for (const id of q.party) q.names[id] = jobName(q, id);
@@ -2224,7 +2232,7 @@ async function pumpUploads() {
   try {
     while (S.queue.length) {
       const p = S.queue[0];
-      const data = S.anon ? anonPull(p) : p;
+      const data = sharedCopy(p, S.anon);
       const body = await gzip(JSON.stringify(data));
       const meta = encodeURIComponent(JSON.stringify({ start: p.startLocal, dur: p.end, end: p.endReason, zone: p.zone }));
       let ok = false;
@@ -2442,7 +2450,7 @@ function loadPeerJs() {
 }
 const liveUrl = (extra) => { const u = new URL(location.href); u.search = ''; u.hash = 'live=' + P.id + (extra || ''); return u.toString(); };
 async function pullPacket(p) {
-  const data = P.anon ? anonPull(p) : p;
+  const data = sharedCopy(p, P.anon);
   const clean = Object.assign({}, data); delete clean._queued; delete clean._shared; delete clean._sent;
   return { type: 'pull', index: p.index, start: p.startLocal, gz: await gzip(JSON.stringify(clean)) };
 }
@@ -3047,7 +3055,18 @@ function ensurePact() {
     .then((t) => { PACT = t; pactState = 'ready'; rotKey = ''; renderRot(); draw(); })
     .catch(() => { pactState = 'failed'; rotKey = ''; renderRot(); });
 }
+function rotAvailable() { return state.pulls.some((p) => p.pacts && p.pacts.length); }
+function updateViewTabs() {
+  const ok = rotAvailable();
+  $('#vtabs').hidden = !ok;
+  if (!ok && document.body.classList.contains('view-rot')) {
+    document.body.classList.remove('view-rot');
+    document.querySelectorAll('#vtabs button').forEach((b) => b.classList.toggle('on', b.dataset.v === 'cause'));
+    state.view = 'cause'; resize();
+  } else if (ok && state.view !== 'rot' && (() => { try { return localStorage.getItem('wipescope.view') === 'rot'; } catch (e) { return false; } })()) setView('rot');
+}
 function setView(v) {
+  if (v === 'rot' && !rotAvailable()) v = 'cause';
   state.view = v;
   try { localStorage.setItem('wipescope.view', v); } catch (e) { /* ignore */ }
   document.body.classList.toggle('view-rot', v === 'rot');
@@ -3056,6 +3075,9 @@ function setView(v) {
   rotKey = ''; resize(); renderRot();
 }
 document.querySelectorAll('#vtabs button').forEach((b) => (b.onclick = () => setView(b.dataset.v)));
+// lanes and table go tank → healer → DPS (party order within a role)
+const ROLE_RANK = { tank: 0, healer: 1, dps: 2 };
+const byRole = (p) => p.party.map((id, i) => [id, i]).sort((x, y) => (ROLE_RANK[roleOf(p.jobs[x[0]])] - ROLE_RANK[roleOf(p.jobs[y[0]])]) || x[1] - y[1]).map((x) => x[0]);
 const rotOf = (p) => (p && p.pacts && p.pacts.length ? WS.rotation(p, PACT) : null);
 const fmtN = (n) => (n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'k' : Math.round(n).toLocaleString());
 
@@ -3073,7 +3095,7 @@ function renderRot() {
     $('#rotTitle').textContent = '';
     if (!R) { el.innerHTML = '<div class="note">このトライにはプレイヤーの行動の記録がありません（FF Logs から読み込んだトライや、以前の共有データ）。</div>'; return; }
     if (pactState === 'loading' || pactState === 'none') { el.innerHTML = '<div class="note">スキルのデータを読み込んでいます…</div>'; return; }
-    const rows = p.party.map((id) => {
+    const rows = byRole(p).map((id) => {
       const P = R.players[id], job = p.jobs[id] || '?';
       const all = WS.gcdUptime(R, id, 0, p.end);
       return `<div class="rrow${state.selPlayer === id ? ' sel' : ''}" data-id="${id}">
@@ -3180,7 +3202,7 @@ function drawLanes() {
     rowEnd[row] = Math.max(x1, tx + lw) + 4;
     laneGeo.enemy.push({ x0: x0 - 4, x1: Math.max(x1, tx + lw), y0: ry, y1: ry + 16, it });
   }
-  p.party.forEach((id, i) => {
+  byRole(p).forEach((id, i) => {
     const P = R.players[id], y = LANE_TOP + i * LANE_H, job = p.jobs[id] || '?', col = COLORS[roleOf(job)];
     if (state.selPlayer === id) { lctx.fillStyle = CV.ring; lctx.fillRect(0, y, W, LANE_H); }
     lctx.fillStyle = CV.track; lctx.fillRect(LW, y + LANE_H - 1, W - LW, 1);
@@ -3242,14 +3264,14 @@ function laneHit(ev) {
   }
   const i = Math.floor((y - LANE_TOP) / LANE_H);
   if (i < 0 || i >= p.party.length) return { tm: y < LANE_RULER ? tm : null };
-  const P = R.players[p.party[i]], yin = y - LANE_TOP - i * LANE_H;
+  const order = byRole(p), P = R.players[order[i]], yin = y - LANE_TOP - i * LANE_H;
   let item = null;
   if (yin < 13) {
     let best = 8;
     for (const o of P.ogcds) { const d = Math.abs(laneGeo.xs(o.t) - x); if (d < best) { best = d; item = { kind: 'アビリティ', o }; } }
   }
   if (!item) { const g = P.gcds.find((q) => tm >= q.t && tm <= q.end); if (g) item = { kind: 'GCD', o: g }; }
-  return { tm, item, id: p.party[i], x, y };
+  return { tm, item, id: order[i], x, y };
 }
 lanesCv.addEventListener('pointerdown', (ev) => { const h = laneHit(ev); if (h && h.tm !== null) { unfollow(); seek(h.tm); } });
 lanesCv.addEventListener('pointermove', (ev) => {
@@ -3263,7 +3285,7 @@ lanesCv.addEventListener('pointermove', (ev) => {
   tip.style.left = Math.min(h.x + 12, laneGeo.W - 180) + 'px'; tip.style.top = (h.y + 14) + 'px';
 });
 lanesCv.addEventListener('pointerleave', () => { $('#laneTip').hidden = true; });
-setTimeout(() => { if (state.view === 'rot') setView('rot'); }, 0);
+setTimeout(() => { state.view = 'cause'; updateViewTabs(); }, 0);
 
 // floating numbers: damage dealt on the enemy that took it, healing on the player who received it
 function drawRotFloaters(p, t) {
@@ -3676,6 +3698,7 @@ const stage = $('#stage');
 document.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
 resize();
 window.__wipescope = state;
+window.__wipescopeTest = { sharedCopy, pullPacket, updateViewTabs };
 openLiveFromHash().then((isLive) => { if (!isLive) openRoomFromHash(); });
 window.addEventListener('hashchange', () => location.reload());
 })();
