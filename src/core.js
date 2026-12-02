@@ -188,7 +188,7 @@
     rel(t) { return t - this.cur.t0; }
     newPull(t, raw) {
       this.cur = {
-        waymarks: Object.assign({}, this.waymarks || {}), zoneId: this.zoneId, t0: t, startLocal: raw ? raw.slice(0, 19).replace('T', ' ') : '', zone: this.zone, party: this.party.slice(), pos: {}, events: [], deaths: [], casts: [], pacts: [], pcasts: [], gzones: [], gzEnds: [], pfx: [],
+        waymarks: Object.assign({}, this.waymarks || {}), zoneId: this.zoneId, t0: t, startLocal: raw ? raw.slice(0, 19).replace('T', ' ') : '', zone: this.zone, party: this.party.slice(), pos: {}, events: [], deaths: [], casts: [], pacts: [], pcasts: [], gzones: [], gzEnds: [], pfx: [], petActs: [],
         status: [], marks: [], tethers: [], enemies: {}, end: null, endReason: null, index: this.pulls.length + 1,
       };
       // effects placed just before the pull (a pre-pull Earthly Star) carry into it
@@ -223,6 +223,15 @@
       c.names = {}; c.jobs = {};
       const keep = new Set(c.party);
       for (const [id, e] of Object.entries(c.enemies)) if ((e.maxhp || 0) > 1000) keep.add(id);
+      // pets of party members (fairies, summons, queens ...): who owns them and where they were
+      c.pets = {};
+      for (const id of Object.keys(c.pos)) {
+        if (!this.pets.has(id) || !c.party.includes(this.owner[id])) continue;
+        const nm = this.names[id] || '';
+        if (/アーサリースター|Earthly Star/i.test(nm)) continue;   // drawn as a placed effect instead
+        c.pets[id] = { owner: this.owner[id], name: nm };
+        keep.add(id);
+      }
       for (const id of Object.keys(c.pos)) { if (!keep.has(id)) delete c.pos[id]; }
       for (const id of [...c.party, ...Object.keys(c.enemies)]) c.names[id] = this.names[id] || id;
       for (const id of c.party) c.jobs[id] = this.jobs[id] || '?';
@@ -310,6 +319,9 @@
             // party actions (pets count as their owner): what was used when, damage dealt and healing done
             const who = this.pets.has(sid) ? this.owner[sid] : sid;
             if (!party.includes(who)) return;
+            if (who !== sid && !isAuto(p[5]) && !(cur.petActs.length && cur.petActs[cur.petActs.length - 1].seq === p[44] && p[44])) {
+              cur.petActs.push({ t: t - cur.t0, pet: sid, owner: who, id: normHex(p[4]), name: p[5], seq: p[44] || '' });
+            }
             let dmg = 0, heal = 0, selfHeal = 0, crit = false;
             for (let k = 8; k < 24; k += 2) {
               const fl = p[k];
@@ -430,7 +442,7 @@
             if (x === null) x = last[1];
             if (y === null) y = last[2];
           }
-          if (party.includes(id) || cur.enemies[id]) this.addPos(id, t, x, y, h, hp, mhp);
+          if (party.includes(id) || cur.enemies[id] || this.pets.has(id)) this.addPos(id, t, x, y, h, hp, mhp);
           return;
         }
         case '35':

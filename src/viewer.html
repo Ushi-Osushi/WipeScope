@@ -45,13 +45,15 @@
       <button id="play">▶</button>
       <div class="speedwrap"><button id="speedBtn" title="再生速度" aria-haspopup="true">×1</button>
         <div id="speedMenu" class="speedmenu" role="menu"><button data-v="0.25">×0.25</button><button data-v="0.5">×0.5</button><button data-v="1" class="on">×1</button><button data-v="2">×2</button><button data-v="4">×4</button></div></div>
-      <button id="back10" title="10秒戻る">−10s</button>
+      <button id="back5" title="5秒戻る">−5s</button>
+      <button id="fwd5" title="5秒進む">+5s</button>
       <button id="toRoot" title="原因の10秒前へ">原因へ</button>
       <span id="time">0:00.0</span>
       <label class="ck" id="followWrap" hidden><input type="checkbox" id="follow"> ホストの画面に合わせる</label>
       <canvas id="tl"></canvas>
     </div>
   </main>
+  <div class="srail" id="srail" aria-hidden="true"><button data-d="-1" tabindex="-1">▲</button><div class="strack" id="strack"><i id="sthumb"></i></div><button data-d="1" tabindex="-1">▼</button></div>
   <nav class="mtabs" id="mtabs"><button data-tab="info" class="on">判定・詳細</button><button data-tab="list">トライ一覧</button></nav>
   <div class="right" id="right">
     <details class="fold rotonly" data-fold="rot" open><summary>スキル回し<span id="rotTitle"></span></summary>
@@ -1540,7 +1542,8 @@ function setSpeed(v) {
 $('#speedBtn').onclick = (e) => { e.stopPropagation(); $('#speedMenu').classList.toggle('open'); };
 document.querySelectorAll('#speedMenu button').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); setSpeed(b.dataset.v); $('#speedMenu').classList.remove('open'); }));
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.speedwrap')) $('#speedMenu').classList.remove('open'); });
-$('#back10').onclick = () => { unfollow(); seek(state.t - 10000); };
+$('#back5').onclick = () => { unfollow(); seek(state.t - 5000); };
+$('#fwd5').onclick = () => { unfollow(); seek(state.t + 5000); };
 $('#toRoot').onclick = () => { unfollow(); const a = state.analyses[state.sel]; if (a && a.root) seek(a.root.t - 10000); };
 $('#anon').onchange = (e) => { state.anon = e.target.checked; if (state.sel >= 0) { renderPullList(); renderVerdict(); renderIssues(); renderRecap(); hitsKey = ''; draw(); } };
 document.addEventListener('keydown', (e) => {
@@ -1960,6 +1963,36 @@ function drawGroundZones(p, t) {
     ctx.restore();
   }
 }
+// pets (fairies, Seraph, Living Shadow, summons ...): a small marker in the owner's colour, and the skill they use
+function drawPets(p, t) {
+  for (const [id, pet] of Object.entries(p.pets || {})) {
+    const arr = p.pos[id];
+    if (!arr || !arr.length) continue;
+    // only while the pet is out: a sample close to now
+    const s = WS.sampleAt(arr, t);
+    if (!s || t < arr[0][0] - 500 || t - s[0] > 6000) continue;
+    const q = posAt(arr, t);
+    if (!q) continue;
+    const job = p.jobs[pet.owner] || '?', col = COLORS[roleOf(job)];
+    const x = X(q.x), y = Y(q.y), r = Math.max(4, L(0.55));
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = col; ctx.strokeStyle = CV.ink; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.font = `10px ${CV.font}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.fillStyle = CV.label; ctx.shadowColor = CV.shadow; ctx.shadowBlur = 2;
+    ctx.fillText(pet.name.replace(/^フェアリー・/, ''), x, y + r + 2);
+    // the skill it just used
+    const act = (p.petActs || []).filter((a) => a.pet === id && a.t <= t && t - a.t < 1600).pop();
+    if (act) {
+      ctx.globalAlpha = 1 - (t - act.t) / 1600;
+      ctx.fillStyle = CV.buffLine; ctx.font = `700 11px ${CV.font}`; ctx.textBaseline = 'bottom';
+      ctx.fillText(act.name, x, y - r - 3);
+    }
+    ctx.restore();
+  }
+}
 // effects that last while the user stays put (Passage of Arms, Collective Unconscious): until the user moves
 function drawChannel(p, z, t) {
   const fx = WS.CHANNEL_FX[z.id];
@@ -2161,6 +2194,7 @@ function draw() {
   // head markers
   const marks = {};
   for (const m of p.marks) { if (m.t > t) break; if (t - m.t < 6000) marks[m.tgt] = m; }
+  drawPets(p, t);
   // players
   const partyState = [];
   for (const id of p.party) {
@@ -2298,6 +2332,38 @@ function setTab(tab) {
   document.querySelectorAll('#mtabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
 }
 document.querySelectorAll('#mtabs button').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+
+// phones: a scroll handle on the right edge, so scrolling never has to start on the seek bar or the field
+(function scrollRail() {
+  const rail = $('#srail'), track = $('#strack'), thumb = $('#sthumb');
+  const max = () => Math.max(1, document.documentElement.scrollHeight - innerHeight);
+  const update = () => {
+    const h = track.clientHeight, frac = innerHeight / document.documentElement.scrollHeight;
+    const th = Math.max(36, h * Math.min(1, frac));
+    thumb.style.height = th + 'px';
+    thumb.style.transform = `translateY(${(h - th) * (scrollY / max())}px)`;
+    rail.classList.toggle('none', frac >= 0.99);
+  };
+  addEventListener('scroll', update, { passive: true }); addEventListener('resize', update);
+  new ResizeObserver(update).observe(document.body);
+  rail.querySelectorAll('button').forEach((b) => (b.onclick = () => scrollBy({ top: +b.dataset.d * innerHeight * 0.6, behavior: 'smooth' })));
+  let drag = null;
+  const toY = (ev) => {
+    const r = track.getBoundingClientRect(), th = thumb.offsetHeight;
+    const k = Math.min(1, Math.max(0, (ev.clientY - r.top - (drag ? drag.off : th / 2)) / Math.max(1, r.height - th)));
+    scrollTo(0, k * max());
+  };
+  track.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    const tr = thumb.getBoundingClientRect();
+    drag = { off: ev.target === thumb ? ev.clientY - tr.top : thumb.offsetHeight / 2 };
+    track.setPointerCapture(ev.pointerId); toY(ev);
+  });
+  track.addEventListener('pointermove', (ev) => { if (drag) toY(ev); });
+  track.addEventListener('pointerup', () => { drag = null; });
+  track.addEventListener('pointercancel', () => { drag = null; });
+  update();
+})();
 setTab('info');
 
 // ---------- file input ----------
