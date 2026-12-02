@@ -55,9 +55,10 @@
   // Japanese names by game ID (data/names.json), loaded only when a pull needs them
   const L10N = { a: null, s: null, n: null, ne: null };
   // area of player actions {id hex: [radius, centred on target]} (data/pfx.json), for showing area heals / buffs / mitigation
-  let PFX = {};
+  let PFX = {}, PFX_NAMES = {};
   function configure(o) {
     if (o.pfx) PFX = o.pfx;
+    if (o.pfxNames) PFX_NAMES = o.pfxNames;
     if (o.mitIds) { MIT_IDS = new Set(o.mitIds.all); ENEMY_MIT_IDS = new Set(o.mitIds.boss); }
     if (o.names) Object.assign(L10N, o.names);
   }
@@ -1102,6 +1103,95 @@
   // actions that end a placed effect early (Earthly Star detonations, the bell's last ring)
   const GROUND_END = { '2084': '1D0F', '1D10': '1D0F', '1D11': '1D0F', '6508': '6506' };
 
+  // Fill in the replay extras for pulls recorded before they existed (replays saved on a phone, logs from before
+  // OverlayPlugin): green rings come from the party's recorded actions and positions; placed effects without a
+  // recorded position are estimated (marked est) from where the people it affected were standing.
+  function backfill(pull) {
+    if (pull._bf) return pull;
+    const acts = pull.pacts || [];
+    const posOf = (id, t) => { const s = sampleAt(pull.pos[id], t); return s ? { x: s[1], y: s[2] } : null; };
+    const centroid = (ids, t) => {
+      const ps = ids.map((id) => posOf(id, t)).filter(Boolean);
+      return ps.length ? { x: ps.reduce((n, q) => n + q.x, 0) / ps.length, y: ps.reduce((n, q) => n + q.y, 0) / ps.length } : null;
+    };
+    // one entry per use of an action (an AoE writes one line per target)
+    const uses = new Map();
+    for (const a of acts) {
+      const key = a.seq || a.src + '@' + a.t + a.id;
+      let u = uses.get(key);
+      if (!u) { u = { a, first: null, tg: new Set(), heal: false }; uses.set(key, u); }
+      if (a.tgt) { u.tg.add(a.tgt); if (!u.first || a.idx === 0) u.first = a.tgt; }
+      if (a.heals && a.heals.length) u.heal = true;
+    }
+    if (!pull.pfx || (!pull.pfx.length && acts.length)) {
+      pull.pfx = [];
+      for (const u of uses.values()) {
+        const a = u.a, id = normHex(a.id), fx = PFX[id];
+        if (!fx) continue;
+        const others = [...u.tg].filter((x) => x !== a.src && pull.party.includes(x));
+        if (!others.length) continue;
+        const c = posOf(fx[1] ? (pull.party.includes(u.first) ? u.first : others[0]) : a.src, a.t);
+        if (c) pull.pfx.push({ t: a.t, src: a.src, id, name: a.name, seq: a.seq || '', x: c.x, y: c.y, r: fx[0] });
+      }
+      // without the actions (a member's copy of a share): rebuild from buff records — one ring per
+      // party mitigation / shield that one person gave to several people at once
+      if (!acts.length) {
+        const groups = [];
+        for (const st of pull.status) {
+          if (!st.on || st.enemy || !pull.party.includes(st.src)) continue;
+          const kind = MIT_INFO[st.name];
+          if (kind !== 'party' && kind !== 'shield') continue;
+          const base = st.name.replace(/：効果$|［バリア］$/, '');
+          const r = PFX_NAMES[base] || PFX_NAMES[st.name];
+          if (!r) continue;
+          // one use = the same giver and effect within a few seconds (people who walk in later get it later)
+          let g = groups.find((x) => x.src === st.src && x.base === base && st.t - x.t < 5000);
+          if (!g) { g = { t: st.t, src: st.src, base, r, tg: new Set() }; groups.push(g); }
+          g.tg.add(st.tgt);
+        }
+        for (const g of groups) {
+          if (g.tg.size < 2) continue;
+          const c = posOf(g.src, g.t);
+          if (c) pull.pfx.push({ t: g.t, src: g.src, id: '', name: g.base, seq: '', x: c.x, y: c.y, r: g.r });
+        }
+      }
+      pull.pfx.sort((x, y) => x.t - y.t);
+    }
+    if (!pull.gzEnds) {
+      pull.gzEnds = [];
+      for (const u of uses.values()) { const of = GROUND_END[normHex(u.a.id)]; if (of) pull.gzEnds.push({ t: u.a.t, src: u.a.src, of }); }
+    }
+    if (!pull.gzones) pull.gzones = [];
+    if (!acts.length && !pull.gzones.length) {
+      const soil = pull.status.filter((st) => st.on && /野戦治療の陣：効果|Sacred Soil/.test(st.name) && pull.party.includes(st.src));
+      for (const st of soil) {
+        if (pull.gzones.some((z) => z.src === st.src && z.id === 'BC' && st.t - z.t < 18000)) continue;
+        const ids = [...new Set(soil.filter((x) => x.src === st.src && x.t >= st.t && x.t <= st.t + 3000).map((x) => x.tgt))];
+        const c = centroid(ids, st.t + 500) || posOf(st.src, st.t);
+        if (c) pull.gzones.push({ t: st.t, src: st.src, id: 'BC', x: c.x, y: c.y, est: 1 });
+      }
+    }
+    for (const u of uses.values()) {
+      const a = u.a, id = normHex(a.id);
+      if (!GROUND_FX[id] || pull.gzones.some((z) => z.src === a.src && z.id === id && Math.abs(z.t - a.t) < 1500)) continue;
+      let c = null;
+      if (id === 'BC') {
+        const hit = pull.status.filter((st) => st.on && /野戦治療の陣：効果|Sacred Soil/.test(st.name) && st.t >= a.t - 200 && st.t <= a.t + 3000).map((st) => st.tgt);
+        c = centroid([...new Set(hit)], a.t + 500);
+      } else if (id === '1D0F') {
+        const end = pull.gzEnds.find((e) => e.src === a.src && e.of === id && e.t > a.t + 500);
+        if (end) {
+          const healed = acts.filter((x) => x.src === a.src && Math.abs(x.t - end.t) < 300 && x.heals).flatMap((x) => x.heals.map((h) => h[0]));
+          c = centroid([...new Set(healed)].filter((x) => pull.party.includes(x)), end.t);
+        }
+      }
+      if (!c) c = posOf(a.src, a.t);
+      if (c) pull.gzones.push({ t: a.t, src: a.src, id, x: c.x, y: c.y, est: 1 });
+    }
+    Object.defineProperty(pull, '_bf', { value: true, enumerable: false, configurable: true, writable: true });
+    return pull;
+  }
+
   // ---------- rotation: GCD uptime and which actions were used when ----------
   // table: data/pactions.json {id hex: [name, isGcd, cast100ms, recast100ms]}
   function rotation(pull, table) {
@@ -1188,7 +1278,7 @@
     return { pct: Math.min(1, covered / usable), usable, covered, n: P.gcds.filter((g) => g.t >= a && g.t < b).length };
   }
 
-  const api = { GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
+  const api = { backfill, GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WipeScope = api;
 })(typeof window !== 'undefined' ? window : globalThis);

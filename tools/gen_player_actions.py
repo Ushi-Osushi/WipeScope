@@ -39,6 +39,13 @@ def main(src):
         if x[ix['CastType']] == '2' and int(x[ix['EffectRange']] or 0) >= 5:
             fx[k] = [int(x[ix['EffectRange']]), 1 if int(x[ix['Range']] or 0) > 0 else 0]
     (Path(__file__).resolve().parent.parent / 'data' / 'pfx.json').write_text(json.dumps(fx, separators=(',', ':')), encoding='utf-8')
+    # the same radii by Japanese name, to rebuild rings from buff records when the actions themselves are not in the data
+    by_name = {}
+    for k, v in fx.items():
+        nm = out[k][0]
+        by_name[nm] = max(by_name.get(nm, 0), v[0]) if not v[1] else by_name.get(nm, 0)
+    by_name = {k: v for k, v in by_name.items() if v}
+    (Path(__file__).resolve().parent.parent / 'data' / 'pfx_names.json').write_text(json.dumps(by_name, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     print('area actions', len(fx))
     dst = Path(__file__).resolve().parent.parent / 'data' / 'pactions.json'
     dst.write_text(json.dumps(out, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')

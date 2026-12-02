@@ -269,7 +269,7 @@ async function loadFile(file) {
 
 // Japanese names for logs written in another language (ACT language setting) and FF Logs imports.
 // names.json is large, so it is fetched only when a pull actually needs it.
-WS.configure({ mitIds: DB.mitIds || { all: [], boss: [] }, pfx: DB.pfx || {} });
+WS.configure({ mitIds: DB.mitIds || { all: [], boss: [] }, pfx: DB.pfx || {}, pfxNames: DB.pfxNames || {} });
 let namesState = 'none';   // none → loading → ready / failed
 function ensureNames() {
   if (namesState !== 'none') return;
@@ -281,7 +281,7 @@ function ensureNames() {
 }
 function analyzeAll() {
   setTimeout(updateViewTabs, 0);
-  for (const p of state.pulls) { if (namesState === 'none' && WS.needsNames(p)) ensureNames(); WS.localize(p); }
+  for (const p of state.pulls) { WS.backfill(p); if (namesState === 'none' && WS.needsNames(p)) ensureNames(); WS.localize(p); }
   if (typeof S !== 'undefined' && S.hosting) for (const p of state.pulls) enqueueShare(p);
   if (typeof P !== 'undefined' && P.host) for (const p of state.pulls) if (!p._sent && P.conns.length) broadcastPull(p);
   if (typeof updateRoomBar === 'function' && typeof S !== 'undefined' && S.room) updateRoomBar();
@@ -1950,12 +1950,12 @@ function drawGroundZones(p, t) {
     const ripe = !fx.mature || t - z.t >= fx.mature;
     ctx.save();
     ctx.globalAlpha = ripe ? 1 : 0.55;
-    ctx.fillStyle = CV.zoneFill; ctx.strokeStyle = CV.zoneLine; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]);
+    ctx.fillStyle = CV.zoneFill; ctx.strokeStyle = CV.zoneLine; ctx.lineWidth = 1.5; ctx.setLineDash(z.est ? [2, 5] : [6, 4]);
     ctx.beginPath(); ctx.arc(X(z.x), Y(z.y), L(fx.r), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     ctx.setLineDash([]);
     ctx.fillStyle = CV.zoneLine; ctx.beginPath(); ctx.arc(X(z.x), Y(z.y), 3, 0, Math.PI * 2); ctx.fill();
     const left = Math.ceil((end - t) / 1000);
-    fxLabel(`${fx.name}${fx.mature && !ripe ? '（成熟前）' : ''} 残り${left}秒`, z.x, z.y, fx.r, CV.zoneText);
+    fxLabel(`${fx.name}${z.est ? '（位置は推定）' : ''}${fx.mature && !ripe ? '（成熟前）' : ''} 残り${left}秒`, z.x, z.y, fx.r, CV.zoneText);
     ctx.restore();
   }
 }
@@ -2268,7 +2268,7 @@ const stage = $('#stage');
 document.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
 resize();
 window.__wipescope = state;
-window.__wipescopeTest = { sharedCopy, pullPacket, updateViewTabs };
+window.__wipescopeTest = { sharedCopy, pullPacket, updateViewTabs, buildPayload, loadPayload };
 openLiveFromHash().then((isLive) => { if (!isLive) openRoomFromHash(); });
 // ---------- offline replays: a self-contained HTML file, or saved on this device ----------
 const b64 = {
