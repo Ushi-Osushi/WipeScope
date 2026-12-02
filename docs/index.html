@@ -2028,13 +2028,24 @@ function feedText(text) {
   }
   W.buf = W.buf.slice(start);
 }
-async function readNew(file, showProgress) {
-  const size = file.size;
+// read from W.offset to the end. A file that ACT is writing changes under us: the browser then refuses
+// to read the old snapshot (NotReadableError), so take a fresh one (refetch) and carry on from the same offset.
+async function readNew(file, showProgress, refetch) {
+  let size = file.size;
   if (size < W.offset) { W.offset = 0; W.buf = ''; W.dec = new TextDecoder('utf-8'); }
   const CH = 4 << 20;
+  let retries = 0;
   while (W.offset < size) {
     const end = Math.min(size, W.offset + CH);
-    const ab = await file.slice(W.offset, end).arrayBuffer();
+    let ab;
+    try { ab = await file.slice(W.offset, end).arrayBuffer(); }
+    catch (e) {
+      if (e.name !== 'NotReadableError' || !refetch || ++retries > 50) throw e;
+      await new Promise((r) => setTimeout(r, 60));
+      file = await refetch(); size = Math.max(size, file.size);
+      continue;
+    }
+    retries = 0;
     feedText(W.dec.decode(new Uint8Array(ab), { stream: true }));
     W.offset = end;
     if (showProgress) { $('#progress').style.width = (W.offset / size * 100).toFixed(1) + '%'; await new Promise((r) => setTimeout(r, 0)); }
@@ -2050,12 +2061,13 @@ async function openLog(n, mode) {
   if (!size) { renderLogSelect(); return; }
   W.bulk = mode === 'all'; W.silent = mode === 'tail';
   $('#status').textContent = mode === 'all' ? `${n.name} を読み込み中…` : `${n.name} の続きから監視する準備中…`;
-  await readNew(n.f, true);
+  const refetch = () => n.h.getFile();
+  await readNew(n.f, true, refetch);
   // ACT kept writing while we read (or the size was out of date): read until it stops growing
   for (let k = 0; k < 20; k++) {
     let f2; try { f2 = await freshFile(n.h); } catch (e) { break; }
     if (f2.size <= W.offset) break;
-    await readNew(f2, true);
+    await readNew(f2, true, refetch);
   }
   $('#progress').style.width = '0';
   W.bulk = false; W.silent = false;
@@ -2100,7 +2112,11 @@ async function startWatch(dir) {
   const live = $('#live'); live.textContent = 'リアルタイム監視中'; live.title = dir.name; live.classList.add('on');
   W.files = await listLogs(dir);
   renderLogSelect();
-  if (W.files[0]) await openLog(W.files[0], $('#loadExisting').checked ? 'all' : 'tail');
+  // a read problem on the first pass must not stop the watch: polling picks up from where reading stopped
+  if (W.files[0]) {
+    try { await openLog(W.files[0], $('#loadExisting').checked ? 'all' : 'tail'); }
+    catch (e) { W.bulk = false; W.silent = false; $('#progress').style.width = '0'; analyzeAll(); renderPullList(); $('#status').textContent = `読み込みを再試行しています（${e.message}）`; }
+  }
   W.timer = setInterval(poll, 1000);
   poll();
 }
@@ -2129,7 +2145,7 @@ async function pollOnce() {
       for (let k = 0; k < 4 && !ok; k++) {
         try {
           const fh = await W.dir.getFileHandle(W.name).catch(() => W.fh);
-          await readNew(await freshFile(fh), false);
+          await readNew(await freshFile(fh), false, () => fh.getFile());
           ok = true;
         } catch (e) { err = e; if (e.name !== 'NotReadableError') throw e; await new Promise((r) => setTimeout(r, 120)); }
       }
