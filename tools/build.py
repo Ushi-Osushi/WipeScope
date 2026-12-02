@@ -8,6 +8,7 @@ for k in ('9D0B', '9D0C', '9D0D'):
     if k in db['shapes']:
         db['shapes'][k]['inner'] = 4
 # known arenas by zone id (hex, from log line 01) or zone name
+db['pfx'] = json.loads((root / 'data' / 'pfx.json').read_text(encoding='utf-8'))
 db['mitIds'] = json.loads((root / 'data' / 'mit_ids.json').read_text(encoding='utf-8'))
 db['arenas'] = {
     '4D6': {'shape': 'circle', 'x': 100, 'y': 100, 'r': 20},

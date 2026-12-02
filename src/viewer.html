@@ -165,7 +165,7 @@ function refreshCV() {
     castTick: cssVar('--cv-cast'), shadow: cssVar('--cv-text-shadow'), aoeEdge: cssVar('--cv-aoe-edge'), dmg: cssVar('--cv-dmg'),
     bossRim: cssVar('--cv-boss-rim'), facing: cssVar('--cv-facing'), hpHi: cssVar('--cv-hp-hi'), hpMid: cssVar('--cv-hp-mid'), hpLo: cssVar('--cv-hp-lo'),
     shield: cssVar('--cv-shield'), mark: cssVar('--cv-mark'), wmYellow: cssVar('--cv-wm-yellow'),
-    enemyBar: cssVar('--cv-enemy-bar'), enemyFill: cssVar('--cv-enemy-fill'), roleTxt: { tank: cssVar('--cv-txt-tank'), healer: cssVar('--cv-txt-healer'), dps: cssVar('--cv-txt-dps') }, wmRed: cssVar('--cv-wm-red'), wmBlue: cssVar('--cv-wm-blue'), wmPurple: cssVar('--cv-wm-purple'), wmAlpha: +cssVar('--cv-wm-alpha') || 0.55,
+    buffLine: cssVar('--cv-buff-line'), buffFill: cssVar('--cv-buff-fill'), zoneFill: cssVar('--cv-zone-fill'), zoneLine: cssVar('--cv-zone-line'), zoneText: cssVar('--cv-zone-text'), enemyBar: cssVar('--cv-enemy-bar'), enemyFill: cssVar('--cv-enemy-fill'), roleTxt: { tank: cssVar('--cv-txt-tank'), healer: cssVar('--cv-txt-healer'), dps: cssVar('--cv-txt-dps') }, wmRed: cssVar('--cv-wm-red'), wmBlue: cssVar('--cv-wm-blue'), wmPurple: cssVar('--cv-wm-purple'), wmAlpha: +cssVar('--cv-wm-alpha') || 0.55,
   });
 }
 refreshCV();
@@ -269,7 +269,7 @@ async function loadFile(file) {
 
 // Japanese names for logs written in another language (ACT language setting) and FF Logs imports.
 // names.json is large, so it is fetched only when a pull actually needs it.
-WS.configure({ mitIds: DB.mitIds || { all: [], boss: [] } });
+WS.configure({ mitIds: DB.mitIds || { all: [], boss: [] }, pfx: DB.pfx || {} });
 let namesState = 'none';   // none → loading → ready / failed
 function ensureNames() {
   if (namesState !== 'none') return;
@@ -1923,6 +1923,56 @@ const jobKana = (job) => JOB_KANA[job] || job;
 
 // ---------- draw ----------
 const isCircle = (sh) => sh.ct === 2 || sh.ct === 5 || sh.ct === 7;
+// labels of zones / rings: at the inner top edge of the circle (inside the arena), stacked when they collide
+let fxLabels = [];
+function fxLabel(text, cx, cy, r, color) {
+  const top = Math.max(cy - r, ARENA.y - arenaHH()) ;
+  let x = X(cx), y = Y(top) + 13;
+  ctx.font = `700 11px ${CV.font}`;
+  const w = ctx.measureText(text).width + 6;
+  for (let k = 0; k < 8 && fxLabels.some((b) => Math.abs(b.x - x) < (b.w + w) / 2 && Math.abs(b.y - y) < 13); k++) y += 14;
+  fxLabels.push({ x, y, w });
+  ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.shadowColor = CV.shadow; ctx.shadowBlur = 2;
+  ctx.fillText(text, x, y);
+  ctx.shadowBlur = 0;
+}
+// party heals / mitigation placed on the ground (Sacred Soil, Asylum, Earthly Star, Liturgy of the Bell)
+function drawGroundZones(p, t) {
+  fxLabels = [];
+  for (const z of p.gzones || []) {
+    if (z.t > t) continue;
+    const fx = WS.GROUND_FX[z.id];
+    if (!fx) continue;
+    const early = (p.gzEnds || []).find((e) => e.src === z.src && e.of === z.id && e.t > z.t + 500);
+    const end = Math.min(z.t + fx.dur, early ? early.t : Infinity);
+    if (t >= end) continue;
+    const ripe = !fx.mature || t - z.t >= fx.mature;
+    ctx.save();
+    ctx.globalAlpha = ripe ? 1 : 0.55;
+    ctx.fillStyle = CV.zoneFill; ctx.strokeStyle = CV.zoneLine; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]);
+    ctx.beginPath(); ctx.arc(X(z.x), Y(z.y), L(fx.r), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = CV.zoneLine; ctx.beginPath(); ctx.arc(X(z.x), Y(z.y), 3, 0, Math.PI * 2); ctx.fill();
+    const left = Math.ceil((end - t) / 1000);
+    fxLabel(`${fx.name}${fx.mature && !ripe ? '（成熟前）' : ''} 残り${left}秒`, z.x, z.y, fx.r, CV.zoneText);
+    ctx.restore();
+  }
+}
+// area heals / buffs / mitigation at the moment they were used: a green ring that fades out
+function drawPartyFx(p, t) {
+  for (const e of p.pfx || []) {
+    const age = t - e.t;
+    if (age < 0 || age > 1600) continue;
+    const k = 1 - age / 1600;
+    ctx.save();
+    ctx.globalAlpha = k;
+    ctx.strokeStyle = CV.buffLine; ctx.fillStyle = CV.buffFill; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(X(e.x), Y(e.y), L(e.r * (0.92 + 0.08 * (1 - k))), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    fxLabel(e.name, e.x, e.y, e.r, CV.buffLine);
+    ctx.restore();
+  }
+}
 function clipArena() {
   ctx.save();
   arenaPath(0.3); ctx.clip();
@@ -1985,6 +2035,8 @@ function draw() {
   }
   // telegraphs during casts
   clipArena();
+  drawGroundZones(p, t);
+  drawPartyFx(p, t);
   const casts = [];
   for (const c of p.casts) {
     if (c.t > t) break;

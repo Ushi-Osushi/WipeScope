@@ -54,7 +54,10 @@
   let ENEMY_MIT_IDS = new Set();
   // Japanese names by game ID (data/names.json), loaded only when a pull needs them
   const L10N = { a: null, s: null, n: null, ne: null };
+  // area of player actions {id hex: [radius, centred on target]} (data/pfx.json), for showing area heals / buffs / mitigation
+  let PFX = {};
   function configure(o) {
+    if (o.pfx) PFX = o.pfx;
     if (o.mitIds) { MIT_IDS = new Set(o.mitIds.all); ENEMY_MIT_IDS = new Set(o.mitIds.boss); }
     if (o.names) Object.assign(L10N, o.names);
   }
@@ -112,6 +115,7 @@
       if (c.name0 === undefined) { c.name0 = c.name; c.srcName0 = c.srcName; }
       c.name = actionJa(c.id, c.name0); c.srcName = en(c.src, c.srcName0);
     }
+    for (const e of pull.pfx || []) { if (e.name0 === undefined) e.name0 = e.name; e.name = /^unknown_|^[A-Za-z]/i.test(e.name0) && L10N.a && L10N.a[e.id] ? L10N.a[e.id] : e.name0; }
     for (const st of pull.status) { if (st.name0 === undefined) st.name0 = st.name; st.name = statusJa(st.sid, st.name0); }
     for (const d of pull.deaths) if (d.by && pull.enemies[d.by]) d.byName = pull.enemies[d.by].name;
     delete pull._mitIdx;
@@ -183,9 +187,13 @@
     rel(t) { return t - this.cur.t0; }
     newPull(t, raw) {
       this.cur = {
-        waymarks: Object.assign({}, this.waymarks || {}), zoneId: this.zoneId, t0: t, startLocal: raw ? raw.slice(0, 19).replace('T', ' ') : '', zone: this.zone, party: this.party.slice(), pos: {}, events: [], deaths: [], casts: [], pacts: [], pcasts: [],
+        waymarks: Object.assign({}, this.waymarks || {}), zoneId: this.zoneId, t0: t, startLocal: raw ? raw.slice(0, 19).replace('T', ' ') : '', zone: this.zone, party: this.party.slice(), pos: {}, events: [], deaths: [], casts: [], pacts: [], pcasts: [], gzones: [], gzEnds: [], pfx: [],
         status: [], marks: [], tethers: [], enemies: {}, end: null, endReason: null, index: this.pulls.length + 1,
       };
+      // effects placed just before the pull (a pre-pull Earthly Star) carry into it
+      this.cur.gzones = (this.preZones || []).filter((z) => t - z.at < 20000 && this.party.includes(z.src))
+        .map((z) => ({ t: z.at - t, src: z.src, id: z.id, x: z.x, y: z.y }));
+      this.preZones = [];
     }
     addPos(id, t, x, y, h, hp, mhp, sh) {
       const c = this.cur;
@@ -224,10 +232,18 @@
     feed(line) {
       const p = line.split('|');
       const typ = p[0];
-      if (typ === '00' || typ.length > 2 && typ[0] === '2' && typ !== '257' && typ !== '261') return;
+      if (typ === '00' || typ.length > 2 && typ[0] === '2' && typ !== '257' && typ !== '261' && typ !== '264') return;
       const t = parseTime(p[1]);
       if (t === null) return;
       const c = this.cur;
+      if (typ === '264' && !c) {
+        const gid = normHex(p[3]);
+        if (GROUND_FX[gid]) {
+          const who = this.pets.has(p[2]) ? this.owner[p[2]] : p[2];
+          (this.preZones = (this.preZones || []).filter((z) => t - z.at < 20000)).push({ at: t, src: who, id: gid, x: num(p[6]), y: num(p[7]) });
+        }
+        return;
+      }
       switch (typ) {
         case '01':
           this.zone = p[3]; this.zoneId = p[2]; this.armed = true;
@@ -305,6 +321,15 @@
               }
             }
             const tgt = tid === 'E0000000' ? null : tid;
+            // an area heal / buff / mitigation that reached the party: where and how wide (once per use)
+            const fxa = PFX[normHex(p[4])];
+            // (it must reach someone other than the user: a self-only effect such as Salted Earth is not shown)
+            if (fxa && party.includes(tid) && (tid !== sid || heal > 0) && tid !== who && !cur.pfx.some((e) => e.seq && e.seq === p[44])) {
+              const tx = fxa[1] ? num(p[30]) : num(p[40]), ty = fxa[1] ? num(p[31]) : num(p[41]);
+              if (tx !== null && ty !== null) cur.pfx.push({ t: t - cur.t0, src: who, id: normHex(p[4]), name: p[5], seq: p[44] || '', x: tx, y: ty, r: fxa[0] });
+            }
+            const endOf = GROUND_END[normHex(p[4])];
+            if (endOf && !cur.gzEnds.some((e) => e.src === who && e.of === endOf && Math.abs(e.t - (t - cur.t0)) < 500)) cur.gzEnds.push({ t: t - cur.t0, src: who, of: endOf });
             const a = { t: t - cur.t0, src: who, id: p[4], name: p[5], tgt, dmg, crit: crit ? 1 : 0, seq: p[44] || '', idx: int(p[45]) };
             if (who !== sid) a.pet = 1;
             // healing: [target, amount] pairs (the target's own line for party heals, the user for self-heals)
@@ -360,6 +385,13 @@
             cur.status.push({ t: t - cur.t0, on: typ === '26', sid: p[2], name, dur: num(p[4]), src, tgt,
               cnt: p[9], enemy: fromEnemy });
           }
+          return;
+        }
+        case '264': {
+          // OverlayPlugin AbilityExtra: 264|time|sourceId|abilityId|sequence|dataFlag|x|y|z|heading|target
+          const who = this.pets.has(p[2]) ? this.owner[p[2]] : p[2];
+          const gid = normHex(p[3]);
+          if (party.includes(who) && GROUND_FX[gid]) cur.gzones.push({ t: t - cur.t0, src: who, id: gid, x: num(p[6]), y: num(p[7]) });
           return;
         }
         case '27':
@@ -1060,6 +1092,16 @@
     return pull;
   }
 
+  // ground-placed party heals and mitigation (position from OverlayPlugin line 264); radii as of patch 6.4
+  const GROUND_FX = {
+    BC: { name: '野戦治療の陣', r: 15, dur: 15000 },
+    DF1: { name: 'アサイラム', r: 15, dur: 24000 },
+    '1D0F': { name: 'アーサリースター', r: 20, dur: 20000, mature: 10000 },
+    '6506': { name: 'リタージー・オブ・ベル', r: 20, dur: 20000 },
+  };
+  // actions that end a placed effect early (Earthly Star detonations, the bell's last ring)
+  const GROUND_END = { '2084': '1D0F', '1D10': '1D0F', '1D11': '1D0F', '6508': '6506' };
+
   // ---------- rotation: GCD uptime and which actions were used when ----------
   // table: data/pactions.json {id hex: [name, isGcd, cast100ms, recast100ms]}
   function rotation(pull, table) {
@@ -1146,7 +1188,7 @@
     return { pct: Math.min(1, covered / usable), usable, covered, n: P.gcds.filter((g) => g.t >= a && g.t < b).length };
   }
 
-  const api = { rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
+  const api = { GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WipeScope = api;
 })(typeof window !== 'undefined' ? window : globalThis);

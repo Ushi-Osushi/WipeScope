@@ -26,6 +26,20 @@ def main(src):
             continue
         gcd = 1 if GCD_GROUP in (x[ix['CooldownGroup']], x[ix['AdditionalCooldownGroup']]) else 0
         out['%X' % int(x[0])] = [x[ix['Name']], gcd, int(x[ix['Cast100ms']] or 0), int(x[ix['Recast100ms']] or 0)]
+    # area effects of player actions: {id hex: [radius, centred on target 0/1]} (circle around the user or the target)
+    r2 = csv.reader(open(Path(src) / 'ja' / 'Action.csv', encoding='utf-8'))
+    next(r2)
+    fx = {}
+    for x in r2:
+        if not x or not x[0].isdigit() or x[ix['IsPvP']] == 'True':
+            continue
+        k = '%X' % int(x[0])
+        if k not in out:
+            continue
+        if x[ix['CastType']] == '2' and int(x[ix['EffectRange']] or 0) >= 5:
+            fx[k] = [int(x[ix['EffectRange']]), 1 if int(x[ix['Range']] or 0) > 0 else 0]
+    (Path(__file__).resolve().parent.parent / 'data' / 'pfx.json').write_text(json.dumps(fx, separators=(',', ':')), encoding='utf-8')
+    print('area actions', len(fx))
     dst = Path(__file__).resolve().parent.parent / 'data' / 'pactions.json'
     dst.write_text(json.dumps(out, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     print(dst, len(out), 'actions', dst.stat().st_size, 'bytes')
