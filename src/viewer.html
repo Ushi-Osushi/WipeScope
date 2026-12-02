@@ -466,13 +466,27 @@ function flashTitle() {
   let n = 0; clearInterval(titleTimer);
   titleTimer = setInterval(() => { document.title = (n++ % 2 ? '' : '【ワイプ】') + base; if (n > 10) { clearInterval(titleTimer); document.title = base; } }, 700);
 }
+// Windows (NTFS) only updates a file's size and time in the folder listing when a handle to it is closed,
+// so the log ACT is still writing can look tiny and old. Opening it for a moment (reading one byte)
+// makes Windows refresh them; then ask again.
+async function freshFile(h) {
+  let f = await h.getFile();
+  try { await f.slice(0, 1).arrayBuffer(); } catch (e) { /* the open itself is what matters */ }
+  try { f = await h.getFile(); } catch (e) { /* keep the first answer */ }
+  return f;
+}
+// newest first: by the date in the file name (Network_<ver>_<YYYYMMDD>.log), then by modification time
+const logDate = (name) => { const m = /_(\d{8})(?:_\d+)?\.log$/i.exec(name); return m ? +m[1] : 0; };
 async function listLogs(dir) {
   const out = [];
   for await (const [name, h] of dir.entries()) {
     if (h.kind !== 'file' || !/^Network_.*\.log$/i.test(name)) continue;
-    try { out.push({ name, h, f: await h.getFile() }); } catch (e) { /* being written: skip this round */ }
+    try { out.push({ name, h, f: await h.getFile() }); } catch (e) { out.push({ name, h, f: { size: 0, lastModified: 0 } }); }
   }
-  return out.sort((x, y) => y.f.lastModified - x.f.lastModified);
+  out.sort((x, y) => (logDate(y.name) - logDate(x.name)) || (y.f.lastModified - x.f.lastModified));
+  // the newest one may be open in ACT: refresh its size and time
+  if (out[0]) { try { out[0].f = await freshFile(out[0].h); } catch (e) { /* listed as is */ } }
+  return out;
 }
 function feedText(text) {
   W.buf += text;
@@ -501,12 +515,18 @@ async function readNew(file, showProgress) {
 // and a pull that is already in progress is still caught when it ends.
 async function openLog(n, mode) {
   W.fh = n.h; W.name = n.name; W.dec = new TextDecoder('utf-8'); W.buf = ''; W.offset = 0;
-  try { n = Object.assign({}, n, { f: await n.h.getFile() }); } catch (e) { /* use the listed snapshot */ }
+  try { n = Object.assign({}, n, { f: await freshFile(n.h) }); } catch (e) { /* use the listed snapshot */ }
   const size = n.f.size;
   if (!size) { renderLogSelect(); return; }
   W.bulk = mode === 'all'; W.silent = mode === 'tail';
   $('#status').textContent = mode === 'all' ? `${n.name} を読み込み中…` : `${n.name} の続きから監視する準備中…`;
   await readNew(n.f, true);
+  // ACT kept writing while we read (or the size was out of date): read until it stops growing
+  for (let k = 0; k < 20; k++) {
+    let f2; try { f2 = await freshFile(n.h); } catch (e) { break; }
+    if (f2.size <= W.offset) break;
+    await readNew(f2, true);
+  }
   $('#progress').style.width = '0';
   W.bulk = false; W.silent = false;
   if (mode === 'all') { analyzeAll(); if (state.pulls.length) selectPull(state.pulls.length - 1, false); }
@@ -537,7 +557,7 @@ function switchLog(name) {
     resetAll(); renderPullList();
     W.parser = makeParser(onWatchedPull);
     // an older file is not being written any more, so show all of it
-    await openLog(x, !isNewest || $('#loadExisting').checked ? 'all' : 'tail');
+    await openLog(x, 'all');
   });
 }
 async function startWatch(dir) {
@@ -579,7 +599,7 @@ async function pollOnce() {
       for (let k = 0; k < 4 && !ok; k++) {
         try {
           const fh = await W.dir.getFileHandle(W.name).catch(() => W.fh);
-          await readNew(await fh.getFile(), false);
+          await readNew(await freshFile(fh), false);
           ok = true;
         } catch (e) { err = e; if (e.name !== 'NotReadableError') throw e; await new Promise((r) => setTimeout(r, 120)); }
       }
