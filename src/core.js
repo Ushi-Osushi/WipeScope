@@ -1270,6 +1270,78 @@
 
   // ---------- rotation: GCD uptime and which actions were used when ----------
   // table: data/pactions.json {id hex: [name, isGcd, cast100ms, recast100ms]}
+  // ---- mitigation and healing the party used (the 軽減・ヒール view) ----
+  // Unlike the full rotation (host only), this list is shared with everyone (pull.psup in shared copies).
+  // An action counts when it healed someone (attacks that also heal included), or is a mitigation / barrier /
+  // regen / enemy-debuff action by name.
+  const SUP_NAMES = new Set([
+    // tanks
+    'ランパート', 'リプライザル', 'アームズレングス', 'センチネル', 'ガーディアン', 'ホーリーシェルトロン', 'シェルトロン', 'ナイトの堅守', 'インターベンション',
+    'かばう', 'ディヴァインヴェール', 'パッセージ・オブ・アームズ', 'インビンシブル', 'ブルワーク', 'ヴェンジェンス', 'ダムネーション', '原初の血気',
+    '原初の猛り', '原初の直感', 'スリル・オブ・バトル', 'ホルムギャング', 'シェイクオフ', 'シャドウウォール', 'シャドウヴィジル', 'ダークマインド',
+    'ブラックナイト', 'オブレーション', 'リビングデッド', 'ダークミッショナリー', 'カモフラージュ', 'ネビュラ', 'グレートネビュラ',
+    'ハート・オブ・ストーン', 'ハート・オブ・コランダム', 'ボーライド', 'ハート・オブ・ライト', 'オーロラ',
+    // healers
+    'テンパランス', 'アクアヴェール', 'ディヴァインベニゾン', 'ディヴァインカレス', 'リタージー・オブ・ベル', 'アサイラム', 'プレナリーインダルジェンス',
+    'リジェネ', 'メディカラ', '野戦治療の陣', '展開戦術', '疾風怒濤の計', '生命回生法', '秘策', '光の囁き', 'フェイイルミネーション',
+    'セラフィックイルミネーション', 'セラフィックヴェール', 'エーテルパクト', 'サモン・セラフィム', 'ニュートラルセクト', '星天交差', '天星交差',
+    'アーサリースター', 'マクロコスモス', '運命の輪', 'ホロスコープ', 'アスペクト・ベネフィク', '太陽神のサンサイン', 'シナストリー',
+    'ケーラコレ', 'ホーリズム', 'パンハイマ', 'ハイマ', 'タウロコレ', 'クラーシス', 'ソーテリア', 'フィジス', 'フィジスII', 'ゾーエ',
+    'エウクラシア・プログノシス', 'エウクラシア・プログノシスII', 'エウクラシア・ディアグノシス', 'フィロソフィア', 'リゾーマタ', 'カルディア',
+    // DPS
+    '牽制', 'アドル', 'ディスマントル', 'トルバドゥール', '守りのサンバ', 'タクティシャン', 'マジックバリア', 'テンペラコート', 'テンペラグラッサ',
+    'ラディアントイージス', 'インプロビゼーション', 'インプロビゼーション・フィニッシュ', '内丹', 'ブラッドバス', '地神のミンネ', '癒しのワルツ',
+    // English client
+    'Rampart', 'Reprisal', "Arm's Length", 'Sentinel', 'Guardian', 'Holy Sheltron', 'Sheltron', 'Intervention', 'Cover', 'Divine Veil',
+    'Passage of Arms', 'Hallowed Ground', 'Bulwark', 'Vengeance', 'Damnation', 'Bloodwhetting', 'Nascent Flash', 'Raw Intuition',
+    'Thrill of Battle', 'Holmgang', 'Shake It Off', 'Shadow Wall', 'Shadowed Vigil', 'Dark Mind', 'The Blackest Night', 'Oblation',
+    'Living Dead', 'Dark Missionary', 'Camouflage', 'Nebula', 'Great Nebula', 'Heart of Stone', 'Heart of Corundum', 'Superbolide',
+    'Heart of Light', 'Aurora', 'Temperance', 'Aquaveil', 'Divine Benison', 'Divine Caress', 'Liturgy of the Bell', 'Asylum',
+    'Plenary Indulgence', 'Regen', 'Sacred Soil', 'Deployment Tactics', 'Expedient', 'Protraction', 'Recitation', 'Whispering Dawn',
+    'Fey Illumination', 'Seraphic Illumination', 'Seraphic Veil', 'Fey Union', 'Summon Seraph', 'Neutral Sect', 'Exaltation',
+    'Celestial Intersection', 'Earthly Star', 'Macrocosmos', 'Collective Unconscious', 'Horoscope', 'Aspected Benefic', 'Sun Sign',
+    'Synastry', 'Kerachole', 'Holos', 'Panhaima', 'Haima', 'Taurochole', 'Krasis', 'Soteria', 'Physis', 'Physis II', 'Zoe',
+    'Eukrasian Prognosis', 'Eukrasian Prognosis II', 'Eukrasian Diagnosis', 'Philosophia', 'Rhizomata', 'Kardia',
+    'Feint', 'Addle', 'Dismantle', 'Troubadour', 'Shield Samba', 'Tactician', 'Magick Barrier', 'Tempera Coat', 'Tempera Grassa',
+    'Radiant Aegis', 'Improvisation', 'Improvised Finish', 'Second Wind', 'Bloodbath', "Nature's Minne", 'Curing Waltz',
+  ]);
+  // heals that work over time or later (no heal number when used)
+  const SUP_HEAL = new Set(['リジェネ', 'メディカラ', '光の囁き', 'アサイラム', 'アーサリースター', 'リタージー・オブ・ベル', 'マクロコスモス',
+    'ホロスコープ', 'アスペクト・ベネフィク', 'フィジス', 'フィジスII', 'オーロラ', 'エーテルパクト', 'シナストリー', 'カルディア', 'フィロソフィア',
+    'Regen', 'Whispering Dawn', 'Asylum', 'Earthly Star', 'Liturgy of the Bell', 'Macrocosmos', 'Horoscope', 'Aspected Benefic',
+    'Physis', 'Physis II', 'Aurora', 'Fey Union', 'Synastry', 'Kardia', 'Philosophia']);
+  // a pet's automatic heal every few seconds: too frequent to be useful in the list
+  const SUP_SKIP = new Set(['光の癒し', 'Embrace']);
+  // [{ t, src, id, name, kind: heal|mit|boss, heal, h: [[target, amount]], n: targets, atk: 1 when it also dealt damage, pet }]
+  function supportUses(pull) {
+    if (!(pull.pacts && pull.pacts.length)) return pull.psup || [];
+    const uses = [], byKey = new Map();
+    for (const a of pull.pacts) {
+      if (!pull.party.includes(a.src) || isAuto(a.name) || SUP_SKIP.has(a.name)) continue;
+      const key = a.seq ? a.src + '#' + a.seq : a.src + '@' + a.t + '|' + a.id;
+      let u = byKey.get(key);
+      if (!u) {
+        u = { t: a.t, src: a.src, id: normHex(a.id), name: a.name, heal: 0, h: {}, tg: new Set(), dmg: 0, pet: a.pet ? 1 : 0 };
+        byKey.set(key, u); uses.push(u);
+      }
+      u.dmg += a.dmg || 0;
+      if (a.tgt && pull.party.includes(a.tgt)) u.tg.add(a.tgt);
+      for (const [tg, v] of a.heals || []) { u.heal += v; u.h[tg] = (u.h[tg] || 0) + v; }
+    }
+    const out = [];
+    for (const u of uses) {
+      const m = MIT_INFO[u.name];
+      const listed = m || SUP_NAMES.has(u.name) || SUPPORT_ACTIONS.has(u.name) || GROUND_FX[u.id] || CHANNEL_FX[u.id];
+      if (!(u.heal > 0) && !listed) continue;
+      const kind = m === 'boss' ? 'boss' : u.heal > 0 || SUP_HEAL.has(u.name) ? 'heal' : 'mit';
+      const e = { t: u.t, src: u.src, id: u.id, name: u.name, kind, heal: u.heal, h: Object.entries(u.h), n: u.tg.size };
+      if (u.dmg > 0) e.atk = 1;
+      if (u.pet) e.pet = 1;
+      out.push(e);
+    }
+    return out.sort((x, y) => x.t - y.t);
+  }
+
   function rotation(pull, table) {
     if (pull._rot && pull._rot.table === table) return pull._rot;
     const acts = pull.pacts || [];
@@ -1354,7 +1426,7 @@
     return { pct: Math.min(1, covered / usable), usable, covered, n: P.gcds.filter((g) => g.t >= a && g.t < b).length };
   }
 
-  const api = { CHANNEL_FX, backfill, GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
+  const api = { CHANNEL_FX, supportUses, backfill, GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WipeScope = api;
 })(typeof window !== 'undefined' ? window : globalThis);

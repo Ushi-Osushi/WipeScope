@@ -151,7 +151,7 @@ main { display: flex; flex-direction: column; min-height: 0; background: var(--s
 .vtabs button:hover { background: transparent; color: var(--ink); }
 .vtabs button.on { color: var(--ink); font-weight: 700; border-bottom-color: var(--accent); }
 .lanes { position: relative; display: none; border-top: 1px solid var(--line); background: var(--bg); }
-body.view-rot .lanes { display: block; }
+body.view-lanes .lanes { display: block; }
 #lanes { display: block; cursor: pointer; touch-action: none; }
 .lanetip { position: absolute; z-index: 6; pointer-events: none; padding: 6px 10px; background: var(--raise); border: 1px solid var(--line-2); box-shadow: var(--pop-shadow); font-size: 12px; white-space: nowrap; }
 .lanetip b { display: block; color: var(--ink); }
@@ -166,6 +166,26 @@ body.view-board [data-fold=hits], body.view-board [data-fold=recap], body.view-b
 .bbar .sp { flex: 1; }
 .bbar .note { font-size: 12px; }
 #bFrame { flex: 1; min-height: 0; width: 100%; border: 0; display: block; background: #15181e; }
+.suponly { display: none; }
+body.view-sup .suponly { display: block; }
+body.view-sup [data-fold=verdict], body.view-sup [data-fold=hits], body.view-sup [data-fold=recap], body.view-sup [data-fold=issues] { display: none; }
+.shead, .srow { display: grid; grid-template-columns: minmax(0, 1fr) 40px 52px 44px 56px; gap: 6px; align-items: center; }
+.shead { font-size: 11px; color: var(--faint); padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.shead span, .srow .t { text-align: right; }
+.srow { padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; cursor: pointer; }
+.srow.sel { background: var(--hover); }
+.slegend { display: flex; flex-wrap: wrap; align-items: center; margin: 12px 0 6px; }
+.slegend .ck { margin-left: auto; }
+.slist { max-height: 40vh; }
+.sitem { display: grid; grid-template-columns: 40px 22px minmax(0, 1fr) 56px; gap: 6px; align-items: center; padding: 4px 0; font-size: 12px; cursor: pointer; opacity: .55; }
+.sitem.past { opacity: 1; }
+.sitem .t:last-child { text-align: right; color: var(--heal); }
+.sitem .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sitem .mt { margin-right: 6px; color: var(--ink); }
+.sitem .tag { font-size: 10.5px; color: var(--faint); margin-right: 6px; }
+.mt.k-heal::before { background: var(--cv-buff-line); border-radius: 50%; }
+.mt.k-mit::before { background: var(--cv-zone-line); }
+.mt.k-boss::before { background: var(--cv-debuff-line); clip-path: polygon(0 0, 100% 0, 50% 100%); }
 .rotonly { display: none; }
 body.view-rot .rotonly { display: block; }
 body.view-rot [data-fold=verdict], body.view-rot [data-fold=hits], body.view-rot [data-fold=recap], body.view-rot [data-fold=issues] { display: none; }

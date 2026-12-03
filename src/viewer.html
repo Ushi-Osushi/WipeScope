@@ -26,7 +26,7 @@
   </header>
   <aside><div class="roombar" id="roombar"></div><div id="pulls"></div></aside>
   <main>
-    <div class="vtabs" id="vtabs"><button data-v="cause" class="on">原因分析</button><button data-v="rot">スキル回し</button><button data-v="board" title="選んだトライの状況を盤面に写して、駒や範囲を動かして説明できます">ボード</button></div>
+    <div class="vtabs" id="vtabs"><button data-v="cause" class="on">原因分析</button><button data-v="rot">スキル回し</button><button data-v="sup" title="軽減・バリア・ヒール（攻撃と同時の回復を含む）と、敵へのデバフだけを表示します">軽減・ヒール</button><button data-v="board" title="選んだトライの状況を盤面に写して、駒や範囲を動かして説明できます">ボード</button></div>
     <div class="stage" id="stage">
       <canvas id="cv"></canvas>
       <div class="hud"><div class="mech" id="mech"></div><div class="boss" id="boss"></div></div>
@@ -65,6 +65,8 @@
   <div class="srail" id="srail" aria-hidden="true"><button data-d="-1" tabindex="-1">▲</button><div class="strack" id="strack"><i id="sthumb"></i></div><button data-d="1" tabindex="-1">▼</button></div>
   <nav class="mtabs" id="mtabs"><button data-tab="info" class="on">判定・詳細</button><button data-tab="list">トライ一覧</button></nav>
   <div class="right" id="right">
+    <details class="fold suponly" data-fold="sup" open><summary>軽減・ヒール<span id="supTitle"></span></summary>
+      <div class="fold-b" id="sup"><div class="note">トライを選ぶと、使った軽減とヒールが表示されます。</div></div></details>
     <details class="fold rotonly" data-fold="rot" open><summary>スキル回し<span id="rotTitle"></span></summary>
       <div class="fold-b" id="rot"><div class="note">トライを選ぶと、GCD 稼働率と使ったスキルが表示されます。</div></div></details>
     <details class="fold" data-fold="verdict" open><summary>判定<span id="verdictTitle"></span></summary>
@@ -716,6 +718,8 @@ function roomUrl(extra) {
 // (comparing members' GCD uptime can strain a static, so it is never shared)
 function sharedCopy(p, anon) {
   const q = anon ? anonPull(p) : Object.assign({}, p);
+  // the full rotation stays with the host; the mitigation & healing list is for everyone
+  if (p.pacts && p.pacts.length) q.psup = WS.supportUses(p);
   delete q.pacts; delete q.pcasts;
   return q;
 }
@@ -1288,7 +1292,7 @@ function selectPull(i, autoplay) {
     ARENA = a.arena;
     if (JSON.stringify(ARENA) !== prev) resize();
   }
-  if (state.view === 'rot') { sizeLanes(); rotKey = ''; }
+  if (state.view === 'rot' || state.view === 'sup') { sizeLanes(); rotKey = ''; supKey = ''; }
   renderPullList();
   renderVerdict(); renderIssues(); renderRecap(); hitsKey = '';
   const p = state.pulls[i];
@@ -1589,17 +1593,22 @@ function ensurePact() {
 function rotAvailable() { return state.pulls.some((p) => p.pacts && p.pacts.length); }
 // the board runs as its own page (board/), so not in an exported HTML file opened offline
 function boardAvailable() { return !window.__WS_EMBED && location.protocol !== 'file:' && state.pulls.length > 0; }
-const viewOk = (v) => v === 'cause' || (v === 'rot' && rotAvailable()) || (v === 'board' && boardAvailable());
+// mitigation & healing view: works from the full action record (host) or the shared list (everyone)
+function supAvailable() { return state.pulls.some((p) => (p.pacts && p.pacts.length) || (p.psup && p.psup.length)); }
+const viewOk = (v) => v === 'cause' || (v === 'rot' && rotAvailable()) || (v === 'sup' && supAvailable()) || (v === 'board' && boardAvailable());
 function applyViewClass(v) {
   state.view = v;
   document.body.classList.toggle('view-rot', v === 'rot');
   document.body.classList.toggle('view-board', v === 'board');
+  document.body.classList.toggle('view-sup', v === 'sup');
+  document.body.classList.toggle('view-lanes', v === 'rot' || v === 'sup');
   document.querySelectorAll('#vtabs button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
 }
 function updateViewTabs() {
-  const rot = rotAvailable(), board = boardAvailable();
-  $('#vtabs').hidden = !rot && !board;
+  const rot = rotAvailable(), board = boardAvailable(), sup = supAvailable();
+  $('#vtabs').hidden = !rot && !board && !sup;
   $('#vtabs [data-v=rot]').hidden = !rot;
+  $('#vtabs [data-v=sup]').hidden = !sup;
   $('#vtabs [data-v=board]').hidden = !board;
   const cur = state.view || 'cause';
   if (!viewOk(cur)) { applyViewClass('cause'); resize(); return; }
@@ -1615,7 +1624,7 @@ function setView(v) {
   applyViewClass(v);
   if (v === 'rot') ensurePact();
   if (v === 'board') boardShow();
-  rotKey = ''; resize(); renderRot();
+  rotKey = ''; supKey = ''; resize(); renderRot(); renderSup();
 }
 document.querySelectorAll('#vtabs button').forEach((b) => (b.onclick = () => setView(b.dataset.v)));
 // lanes and table go tank → healer → DPS (party order within a role)
@@ -1663,6 +1672,135 @@ function renderRot() {
   }
 }
 
+
+// ---------- mitigation & healing view (everyone) ----------
+const SUP_KIND = { heal: 'ヒール', mit: '軽減・バリア', boss: '敵へのデバフ' };
+const supColor = (k) => (k === 'heal' ? CV.buffLine : k === 'boss' ? CV.debuffLine : CV.zoneLine);
+const supCache = new WeakMap();
+// the list depends on the action names (localized once names.json is in), so it is rebuilt when they change
+function supOf(p) {
+  if (!p) return [];
+  const c = supCache.get(p), stamp = namesState + '|' + ((p.pacts && p.pacts.length) || 0);
+  if (c && c.stamp === stamp) return c.list;
+  const list = WS.supportUses(p);
+  supCache.set(p, { stamp, list });
+  return list;
+}
+// when each member was dead (lane shading)
+function deadIntervals(p, id) {
+  const out = [];
+  for (const d of p.deaths.filter((x) => x.id === id)) {
+    const back = (p.pos[id] || []).find((x) => x[0] > d.t + 2000 && x[4] > 0);
+    out.push([d.t, back ? back[0] : p.end]);
+  }
+  return out;
+}
+function drawSupLanes(p, W, from, to, t) {
+  const xs = laneGeo.xs, list = supOf(p);
+  byRole(p).forEach((id, i) => {
+    const y = LANE_TOP + i * LANE_H, job = p.jobs[id] || '?', col = COLORS[roleOf(job)];
+    if (state.selPlayer === id) { lctx.fillStyle = CV.ring; lctx.fillRect(0, y, W, LANE_H); }
+    lctx.fillStyle = CV.track; lctx.fillRect(laneGeo.LW, y + LANE_H - 1, W - laneGeo.LW, 1);
+    lctx.fillStyle = col; lctx.fillRect(4, y + 7, 16, 16);
+    lctx.fillStyle = '#fff'; lctx.textAlign = 'center'; lctx.font = `700 10px ${CV.font}`;
+    lctx.fillText(jobKana(job), 12, y + 15.5);
+    lctx.fillStyle = CV.ink; lctx.textAlign = 'left'; lctx.font = `11px ${CV.font}`;
+    lctx.fillText(displayName(p, id).split(' ')[0].slice(0, W < 500 ? 4 : 9), 25, y + 15.5);
+    for (const [a, b] of deadIntervals(p, id)) if (b > from && a < to) {
+      lctx.fillStyle = 'rgba(232,90,80,.16)';
+      lctx.fillRect(xs(Math.max(a, from)), y + 1, xs(Math.min(b, to)) - xs(Math.max(a, from)), LANE_H - 2);
+    }
+    // two label rows so neighbouring uses keep their names
+    const rowEnd = [-1, -1];
+    for (const u of list) {
+      if (u.src !== id || u.t < from || u.t > to) continue;
+      const x = xs(u.t), c = supColor(u.kind);
+      lctx.globalAlpha = u.t <= t ? 1 : 0.45;
+      lctx.fillStyle = c; lctx.strokeStyle = c; lctx.lineWidth = 1.5;
+      lctx.beginPath();
+      if (u.kind === 'heal') lctx.arc(x, y + 15, 4, 0, Math.PI * 2);
+      else if (u.kind === 'boss') { lctx.moveTo(x - 4.5, y + 11); lctx.lineTo(x + 4.5, y + 11); lctx.lineTo(x, y + 19); lctx.closePath(); }
+      else lctx.rect(x - 4, y + 11, 8, 8);
+      if (u.pet) lctx.stroke(); else lctx.fill();
+      lctx.font = `10px ${CV.font}`;
+      const s = u.name.length > 9 ? u.name.slice(0, 9) + '…' : u.name, w = lctx.measureText(s).width;
+      const row = rowEnd[0] < x ? 0 : rowEnd[1] < x ? 1 : -1;
+      if (row >= 0) {
+        lctx.fillStyle = CV.label; lctx.textBaseline = 'middle';
+        lctx.fillText(s, x + 7, y + (row ? 22.5 : 8));
+        rowEnd[row] = x + 7 + w + 4;
+      }
+      lctx.globalAlpha = 1;
+    }
+  });
+  lctx.fillStyle = CV.accent; lctx.fillRect(xs(t) - 1, LANE_RULER - 6, 2, lanesCv.clientHeight - LANE_RULER + 6);
+}
+// heal numbers on the players who received them
+function drawSupFloaters(p, t) {
+  const list = supOf(p);
+  ctx.textAlign = 'center';
+  for (const u of list) {
+    if (u.t > t) break;
+    const age = t - u.t;
+    if (age > 1200) continue;
+    for (const [tg, v] of u.h || []) {
+      const q = p.party.includes(tg) ? posAt(p.pos[tg], u.t) : null;
+      if (!q) continue;
+      ctx.globalAlpha = Math.max(0, 1 - age / 1200);
+      ctx.fillStyle = CV.hpHi; ctx.font = `700 11px ${CV.font}`;
+      ctx.fillText('+' + fmtN(v), X(q.x + 1.6), Y(q.y - 2.2 - age / 450));
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+let supKey = '', supLastT = -1e9;
+function renderSup() {
+  const el = $('#sup');
+  if (state.view !== 'sup') return;
+  const p = state.pulls[state.sel];
+  if (!p) return;
+  const list = supOf(p);
+  const key = state.sel + '|' + state.anon + '|' + namesState + '|' + state.selPlayer + '|' + list.length;
+  if (key !== supKey) {
+    supKey = key; supLastT = -1e9;
+    if (!list.length) { el.innerHTML = '<div class="note">このトライには軽減・ヒールの記録がありません（FF Logs から読み込んだトライや、以前の共有データ）。</div>'; return; }
+    const rows = byRole(p).map((id) => {
+      const mine = list.filter((u) => u.src === id), job = p.jobs[id] || '?';
+      const n = (k) => mine.filter((u) => u.kind === k).length;
+      return `<div class="srow${state.selPlayer === id ? ' sel' : ''}" data-id="${id}">
+        <span class="who-c"><i style="background:${COLORS[roleOf(job)]}">${esc(jobKana(job))}</i>${esc(displayName(p, id).split(' ')[0])}</span>
+        <span class="t">${n('mit') || '—'}</span><span class="t">${n('boss') || '—'}</span><span class="t">${n('heal') || '—'}</span>
+        <span class="t">${fmtN(mine.reduce((s, u) => s + (u.heal || 0), 0))}</span></div>`;
+    }).join('');
+    const shown = state.selPlayer ? list.filter((u) => u.src === state.selPlayer) : list;
+    const items = shown.map((u, i) => {
+      const job = p.jobs[u.src] || '?';
+      return `<div class="sitem" data-i="${i}" data-t="${u.t}"><span class="t">${fmt(u.t)}</span>
+        <span class="who-c"><i style="background:${COLORS[roleOf(job)]}">${esc(jobKana(job))}</i></span>
+        <span class="nm"><span class="mt k-${u.kind}">${esc(u.name)}</span>${u.pet ? '<span class="tag">ペット</span>' : ''}${u.atk ? '<span class="tag">攻撃と同時</span>' : ''}</span>
+        <span class="t">${u.heal ? '+' + fmtN(u.heal) : u.n > 1 ? u.n + '人' : ''}</span></div>`;
+    }).join('');
+    el.innerHTML = `<div class="shead"><span></span><span>軽減</span><span title="リプライザル・牽制など">敵デバフ</span><span>ヒール</span><span>回復量</span></div>${rows}
+      <div class="legend slegend"><span class="mt k-mit">軽減・バリア</span><span class="mt k-boss">敵へのデバフ</span><span class="mt k-heal">ヒール</span>
+        <label class="ck" title="再生に合わせてリストを自動でスクロールします"><input type="checkbox" id="supFollow"${supFollow ? ' checked' : ''}> 再生に追従</label></div>
+      <div class="scrollbox slist" id="supList">${items}</div>
+      <div class="note rnote">回数は使った回数（範囲の回復も1回）、回復量はオーバーヒールを含みます。攻撃と同時に回復する技（暗黒騎士のアビサルドレインなど）もヒールに含めます。メンバーの行をクリックすると、その人だけを表示します。</div>`;
+    el.querySelectorAll('.srow').forEach((d) => (d.onclick = () => { state.selPlayer = state.selPlayer === d.dataset.id ? null : d.dataset.id; supKey = ''; renderSup(); draw(); }));
+    el.querySelectorAll('.sitem').forEach((d) => (d.onclick = () => { unfollow(); seek(+d.dataset.t); }));
+    $('#supFollow').onchange = (e) => { supFollow = e.target.checked; };
+  }
+  if (Math.abs(state.t - supLastT) > 300) {
+    supLastT = state.t;
+    let last = null;
+    $('#supList').querySelectorAll('.sitem').forEach((d) => { const past = +d.dataset.t <= state.t; d.classList.toggle('past', past); if (past) last = d; });
+    const box = $('#supList');
+    if (supFollow && last) {
+      const top = last.offsetTop - box.clientHeight + last.offsetHeight + 8;
+      if (Math.abs(box.scrollTop - Math.max(0, top)) > 4) box.scrollTop = Math.max(0, top);
+    } else if (supFollow && !last) box.scrollTop = 0;
+  }
+}
+let supFollow = true;
 // lanes under the field: each player's GCDs (bars) and abilities (diamonds) around the playhead
 const lanesCv = $('#lanes'), lctx = lanesCv.getContext('2d');
 const LANE_H = 30, LANE_RULER = 18, ENEMY_H = 40, LANE_TOP = LANE_RULER + ENEMY_H, LANE_BEFORE = 12000, LANE_AFTER = 8000;
@@ -1698,8 +1836,9 @@ function drawLanes() {
   const p = state.pulls[state.sel];
   const W = lanesCv.clientWidth, H = lanesCv.clientHeight;
   lctx.clearRect(0, 0, W, H);
-  const R = rotOf(p);
-  if (!p || !R || !PACT) { laneGeo = null; return; }
+  const sup = state.view === 'sup';
+  const R = sup ? null : rotOf(p);
+  if (!p || (!sup && (!R || !PACT))) { laneGeo = null; return; }
   const LW = W < 500 ? 64 : 104, t = state.t, from = t - LANE_BEFORE, to = t + LANE_AFTER;
   const xs = (tm) => LW + (tm - from) / (to - from) * (W - LW - 6);
   laneGeo = { LW, from, to, xs, W };
@@ -1714,7 +1853,7 @@ function drawLanes() {
   }
   // downtime (boss not attackable) across all lanes
   lctx.fillStyle = CV.grid;
-  for (const [a, b] of R.down) if (b > from && a < to) lctx.fillRect(xs(Math.max(a, from)), LANE_RULER, xs(Math.min(b, to)) - xs(Math.max(a, from)), H - LANE_RULER);
+  if (R) for (const [a, b] of R.down) if (b > from && a < to) lctx.fillRect(xs(Math.max(a, from)), LANE_RULER, xs(Math.min(b, to)) - xs(Math.max(a, from)), H - LANE_RULER);
   // enemy lane: two rows so overlapping mechanics stay readable
   const ey = LANE_RULER;
   lctx.fillStyle = CV.ring; lctx.fillRect(0, ey, W, ENEMY_H - 2);
@@ -1745,6 +1884,7 @@ function drawLanes() {
     rowEnd[row] = Math.max(x1, tx + lw) + 4;
     laneGeo.enemy.push({ x0: x0 - 4, x1: Math.max(x1, tx + lw), y0: ry, y1: ry + 16, it });
   }
+  if (sup) { drawSupLanes(p, W, from, to, t); return; }
   byRole(p).forEach((id, i) => {
     const P = R.players[id], y = LANE_TOP + i * LANE_H, job = p.jobs[id] || '?', col = COLORS[roleOf(job)];
     if (state.selPlayer === id) { lctx.fillStyle = CV.ring; lctx.fillRect(0, y, W, LANE_H); }
@@ -1796,8 +1936,8 @@ function drawLanes() {
   lctx.fillStyle = CV.accent; lctx.fillRect(xs(t) - 1, LANE_RULER - 6, 2, H - LANE_RULER + 6);
 }
 function laneHit(ev) {
-  const p = state.pulls[state.sel], R = rotOf(p);
-  if (!laneGeo || !R) return null;
+  const p = state.pulls[state.sel], sup = state.view === 'sup', R = sup ? null : rotOf(p);
+  if (!laneGeo || (!sup && !R)) return null;
   const r = lanesCv.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
   if (x < laneGeo.LW) return { tm: null };
   const tm = laneGeo.from + (x - laneGeo.LW) / (laneGeo.W - laneGeo.LW - 6) * (laneGeo.to - laneGeo.from);
@@ -1807,7 +1947,17 @@ function laneHit(ev) {
   }
   const i = Math.floor((y - LANE_TOP) / LANE_H);
   if (i < 0 || i >= p.party.length) return { tm: y < LANE_RULER ? tm : null };
-  const order = byRole(p), P = R.players[order[i]], yin = y - LANE_TOP - i * LANE_H;
+  const order = byRole(p), yin = y - LANE_TOP - i * LANE_H;
+  if (sup) {
+    let best = 9, item = null;
+    for (const u of supOf(p)) {
+      if (u.src !== order[i] || u.t < laneGeo.from || u.t > laneGeo.to) continue;
+      const d = Math.abs(laneGeo.xs(u.t) - x);
+      if (d < best) { best = d; item = { kind: 'sup', o: u }; }
+    }
+    return { tm, item, id: order[i], x, y };
+  }
+  const P = R.players[order[i]];
   let item = null;
   if (yin < 13) {
     let best = 8;
@@ -1823,6 +1973,8 @@ lanesCv.addEventListener('pointermove', (ev) => {
   const o = h.item.o;
   tip.innerHTML = h.item.kind === 'enemy'
     ? `<b>${esc(o.name)}</b><span>${esc(o.src || '敵')} · ${fmt(o.t)}${o.cast ? ` · 詠唱 ${(o.cast / 1000).toFixed(1)}秒` : ''}${o.hit ? ` · ${o.hit}人に命中` : ''}</span>`
+    : h.item.kind === 'sup'
+    ? `<b>${esc(o.name)}</b><span>${SUP_KIND[o.kind]}${o.atk ? '（攻撃と同時）' : ''}${o.pet ? '（ペット）' : ''} · ${fmt(o.t)}${o.heal ? ` · 回復 ${fmtN(o.heal)}` : ''}${o.n > 1 ? ` · ${o.n}人` : ''}</span>`
     : `<b>${esc(o.name)}</b><span>${h.item.kind}${o.pet ? '（ペット）' : ''} · ${fmt(o.t)}${o.cast ? ` · 詠唱 ${(o.cast / 1000).toFixed(1)}秒` : ''}</span>`;
   tip.hidden = false;
   tip.style.left = Math.min(h.x + 12, laneGeo.W - 180) + 'px'; tip.style.top = (h.y + 14) + 'px';
@@ -1873,7 +2025,7 @@ function resize() {
   view = { s: size / span, size, ox: size / 2 - ARENA.x * (size / span), oy: size / 2 - ARENA.y * (size / span) };
   const tl = $('#tl');
   tl.width = tl.clientWidth * dpr; tl.height = 34 * dpr;
-  if (state.view === 'rot') sizeLanes();
+  if (state.view === 'rot' || state.view === 'sup') sizeLanes();
   draw(); drawTimeline();
 }
 window.addEventListener('resize', resize);
@@ -2495,6 +2647,7 @@ function draw() {
     ctx.globalAlpha = 1;
   }
   if (state.view === 'rot') { drawRotFloaters(p, t); drawLanes(); }
+  else if (state.view === 'sup') { drawSupFloaters(p, t); drawLanes(); }
   // floating damage numbers (damage taken; the rotation view shows damage dealt and healing instead)
   ctx.font = 'bold 11px sans-serif';
   if (state.view !== 'rot') for (const g of a.groups) {
@@ -2518,7 +2671,7 @@ function draw() {
   }).join('');
   $('#time').textContent = `${fmt(t)} / ${fmt(p.end)}`;
   renderParty(p, partyState);
-  if (state.view === 'rot') renderRot(); else renderHits(false);
+  if (state.view === 'rot') renderRot(); else if (state.view === 'sup') renderSup(); else renderHits(false);
   if (state.view === 'board') boardInfo(p, a, t);
 }
 
@@ -2597,9 +2750,9 @@ document.querySelectorAll('#mtabs button').forEach((b) => (b.onclick = () => set
 
 // phones: a scroll handle on the right edge, so scrolling never has to start on the seek bar or the field
 (function scrollRail() {
-  // phone scroll rail. Dragging the thumb moves the page by the distance the finger moved (relative, not
+  // phone scroll rail. Dragging moves the page by the distance the finger moved (relative, not
   // "jump to where the finger is"), with the ratio fixed when the drag starts, so the page does not jump
-  // when the address bar shows/hides or the page grows while dragging. A tap on the track pages up/down.
+  // when the address bar shows/hides or the page grows while dragging.
   const rail = $('#srail'), track = $('#strack'), thumb = $('#sthumb'), doc = document.documentElement;
   const max = () => Math.max(1, doc.scrollHeight - innerHeight);
   let th = 36, raf = 0, drag = null, want = null, mv = 0;
@@ -2615,13 +2768,10 @@ document.querySelectorAll('#mtabs button').forEach((b) => (b.onclick = () => set
   addEventListener('scroll', later, { passive: true }); addEventListener('resize', later);
   new ResizeObserver(later).observe(document.body);
   rail.querySelectorAll('button').forEach((b) => (b.onclick = () => scrollBy({ top: +b.dataset.d * innerHeight * 0.6, behavior: 'smooth' })));
+  // touching anywhere on the track starts a drag from there (no jump): sliding a finger along the rail
+  // scrolls by how far it moved, so repeated swipes never throw the page up and down
   track.addEventListener('pointerdown', (ev) => {
     ev.preventDefault();
-    const tr = thumb.getBoundingClientRect();
-    if (ev.clientY < tr.top - 6 || ev.clientY > tr.bottom + 6) {
-      scrollBy({ top: (ev.clientY < tr.top ? -1 : 1) * innerHeight * 0.8, behavior: 'smooth' });
-      return;
-    }
     drag = { y: ev.clientY, s: scrollY, k: max() / Math.max(1, track.clientHeight - th) };
     track.setPointerCapture(ev.pointerId); thumb.classList.add('on');
   });
