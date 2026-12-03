@@ -21,12 +21,13 @@
     <button id="srcBtn" class="menu" aria-haspopup="true">ログ <i>▾</i></button>
     <div class="statusbox"><span id="live">オフライン</span><span id="status">ログを読み込んでください</span></div>
     <span class="sp"></span>
+    <button id="posBtn" class="menu" hidden>ポジション</button>
     <button id="shareBtn" class="menu">共有 <i>▾</i></button>
     <button id="optBtn" class="menu" title="表示の設定">設定 <i>▾</i></button>
   </header>
   <aside><div class="roombar" id="roombar"></div><div id="pulls"></div></aside>
   <main>
-    <div class="vtabs" id="vtabs"><button data-v="cause" class="on">原因分析</button><button data-v="rot">スキル回し</button><button data-v="sup" title="軽減・バリア・ヒール（攻撃と同時の回復を含む）と、敵へのデバフだけを表示します">軽減・ヒール</button><button data-v="board" title="選んだトライの状況を盤面に写して、駒や範囲を動かして説明できます">ボード</button></div>
+    <div class="vtabs" id="vtabs"><button data-v="cause" class="on">原因分析</button><button data-v="rot">スキル回し</button><button data-v="sup" title="軽減・バリア・ヒール（攻撃と同時の回復を含む）と、敵へのデバフだけを表示します">軽減・ヒール</button><button data-v="adv" title="試作：死亡の原因と、耐えるのに必要だった軽減・いつもの位置を表示します（ホストのみ）">アドバイス<sup>試作</sup></button><button data-v="board" title="選んだトライの状況を盤面に写して、駒や範囲を動かして説明できます">ボード</button></div>
     <div class="stage" id="stage">
       <canvas id="cv"></canvas>
       <div class="hud"><div class="mech" id="mech"></div><div class="boss" id="boss"></div></div>
@@ -65,6 +66,8 @@
   <div class="srail" id="srail" aria-hidden="true"><button data-d="-1" tabindex="-1">▲</button><div class="strack" id="strack"><i id="sthumb"></i></div><button data-d="1" tabindex="-1">▼</button></div>
   <nav class="mtabs" id="mtabs"><button data-tab="info" class="on">判定・詳細</button><button data-tab="list">トライ一覧</button></nav>
   <div class="right" id="right">
+    <details class="fold advonly" data-fold="adv" open><summary>アドバイス<span class="atag">試作・ホストのみ</span></summary>
+      <div class="fold-b" id="adv"></div></details>
     <details class="fold suponly" data-fold="sup" open><summary>軽減・ヒール<span id="supTitle"></span></summary>
       <div class="fold-b" id="sup"><div class="note">トライを選ぶと、使った軽減とヒールが表示されます。</div></div></details>
     <details class="fold rotonly" data-fold="rot" open><summary>スキル回し<span id="rotTitle"></span></summary>
@@ -1302,6 +1305,8 @@ function selectPull(i, autoplay) {
   if (a.root && a.root.death) { state.selDeath = a.root.death; renderRecap(); }
   drawTimeline();
   if (state.view === 'board') boardSync(false);
+  advDeath = null; advKey = ''; updatePosBtn();
+  if (state.view === 'adv') { renderAdv(); advSeek(); }
 }
 
 // ---------- verdict / issues / recap ----------
@@ -1587,20 +1592,21 @@ function ensurePact() {
   if (pactState !== 'none') return;
   pactState = 'loading';
   fetch('pactions.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status))))
-    .then((t) => { PACT = t; pactState = 'ready'; rotKey = ''; renderRot(); draw(); })
-    .catch(() => { pactState = 'failed'; rotKey = ''; renderRot(); });
+    .then((t) => { PACT = t; PACT_RECAST = null; pactState = 'ready'; rotKey = ''; advKey = ''; renderRot(); renderAdv(); draw(); })
+    .catch(() => { pactState = 'failed'; rotKey = ''; advKey = ''; renderRot(); renderAdv(); });
 }
 function rotAvailable() { return state.pulls.some((p) => p.pacts && p.pacts.length); }
 // the board runs as its own page (board/), so not in an exported HTML file opened offline
 function boardAvailable() { return !window.__WS_EMBED && location.protocol !== 'file:' && state.pulls.length > 0; }
 // mitigation & healing view: works from the full action record (host) or the shared list (everyone)
 function supAvailable() { return state.pulls.some((p) => (p.pacts && p.pacts.length) || (p.psup && p.psup.length)); }
-const viewOk = (v) => v === 'cause' || (v === 'rot' && rotAvailable()) || (v === 'sup' && supAvailable()) || (v === 'board' && boardAvailable());
+const viewOk = (v) => v === 'cause' || ((v === 'rot' || v === 'adv') && rotAvailable()) || (v === 'sup' && supAvailable()) || (v === 'board' && boardAvailable());
 function applyViewClass(v) {
   state.view = v;
   document.body.classList.toggle('view-rot', v === 'rot');
   document.body.classList.toggle('view-board', v === 'board');
   document.body.classList.toggle('view-sup', v === 'sup');
+  document.body.classList.toggle('view-adv', v === 'adv');
   document.body.classList.toggle('view-lanes', v === 'rot' || v === 'sup');
   document.querySelectorAll('#vtabs button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
 }
@@ -1609,6 +1615,8 @@ function updateViewTabs() {
   $('#vtabs').hidden = !rot && !board && !sup;
   $('#vtabs [data-v=rot]').hidden = !rot;
   $('#vtabs [data-v=sup]').hidden = !sup;
+  $('#vtabs [data-v=adv]').hidden = !rot;
+  updatePosBtn();
   $('#vtabs [data-v=board]').hidden = !board;
   const cur = state.view || 'cause';
   if (!viewOk(cur)) { applyViewClass('cause'); resize(); return; }
@@ -1622,9 +1630,10 @@ function setView(v) {
   if (!viewOk(v)) v = 'cause';
   try { localStorage.setItem('wipescope.view', v); } catch (e) { /* ignore */ }
   applyViewClass(v);
-  if (v === 'rot') ensurePact();
+  if (v === 'rot' || v === 'adv') ensurePact();
   if (v === 'board') boardShow();
-  rotKey = ''; supKey = ''; resize(); renderRot(); renderSup();
+  rotKey = ''; supKey = ''; advKey = ''; resize(); renderRot(); renderSup(); renderAdv();
+  if (v === 'adv') advSeek();
 }
 document.querySelectorAll('#vtabs button').forEach((b) => (b.onclick = () => setView(b.dataset.v)));
 // lanes and table go tank → healer → DPS (party order within a role)
@@ -1801,6 +1810,172 @@ function renderSup() {
   }
 }
 let supFollow = true;
+
+// ---------- positions (MT/ST/H1…): which member plays which role in this party ----------
+// Saved per set of party members in this browser. Any member can take any label, so 3 tanks (T3),
+// 3 healers (H3), two barrier healers or two casters all work; only members in the log can be picked.
+const POS_LIST = ['MT', 'ST', 'T3', 'H1', 'H2', 'H3', 'D1', 'D2', 'D3', 'D4'];
+const POS_KIND = { MT: 'tank', ST: 'tank', T3: 'tank', H1: 'healer', H2: 'healer', H3: 'healer', D1: 'dps', D2: 'dps', D3: 'dps', D4: 'dps' };
+const MELEE = new Set(['MNK', 'DRG', 'NIN', 'SAM', 'RPR', 'VPR']), RANGED = new Set(['BRD', 'MCH', 'DNC']);
+let posVersion = 0;
+const posKey = (p) => 'wipescope.positions.' + p.party.slice().sort().join('-');
+function autoPositions(p, a) {
+  const out = {};
+  // MT: the tank the enemies' auto-attacks hit most
+  const aa = {};
+  for (const g of (a && a.groups) || []) if (WS.isAuto(g.name)) for (const h of g.hits) aa[h.tgt] = (aa[h.tgt] || 0) + 1;
+  const tanks = p.party.filter((id) => roleOf(p.jobs[id]) === 'tank').sort((x, y) => (aa[y] || 0) - (aa[x] || 0));
+  tanks.forEach((id, i) => { if (i < 3) out[id] = ['MT', 'ST', 'T3'][i]; });
+  // H1: pure healers first (WHM, AST), then SCH, then SGE
+  const hr = { WHM: 0, AST: 1, SCH: 2, SGE: 3 };
+  const heals = p.party.filter((id) => roleOf(p.jobs[id]) === 'healer').sort((x, y) => (hr[p.jobs[x]] ?? 9) - (hr[p.jobs[y]] ?? 9));
+  heals.forEach((id, i) => { if (i < 3) out[id] = ['H1', 'H2', 'H3'][i]; });
+  // D1・D2 melee, D3 physical ranged, D4 caster; the rest fill the free D slots in order
+  const dps = p.party.filter((id) => roleOf(p.jobs[id]) === 'dps');
+  const free = new Set(['D1', 'D2', 'D3', 'D4']), left = [];
+  for (const id of dps) {
+    const j = p.jobs[id], want = MELEE.has(j) ? ['D1', 'D2'] : RANGED.has(j) ? ['D3'] : ['D4'];
+    const s = want.find((x) => free.has(x));
+    if (s) { out[id] = s; free.delete(s); } else left.push(id);
+  }
+  for (const id of left) { const s = [...free][0]; if (s) { out[id] = s; free.delete(s); } }
+  return out;
+}
+function positionsOf(p) {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(posKey(p)) || 'null'); } catch (e) { /* ignore */ }
+  return saved || autoPositions(p, state.analyses[state.pulls.indexOf(p)]);
+}
+// "D4（赤魔道士）", or just the job when no label
+function posName(p, id) {
+  const lab = positionsOf(p)[id];
+  return lab ? `${lab}（${jobName(p, id)}）` : jobName(p, id);
+}
+function openPositions() {
+  const p = state.pulls[state.sel];
+  if (!p) return;
+  closePops();
+  const dlg = $('#posDlg'), cur = positionsOf(p);
+  const rows = p.party.map((id) => ({ lab: cur[id] || '', id }))
+    .sort((x, y) => (POS_LIST.indexOf(x.lab) + 99) % 99 - (POS_LIST.indexOf(y.lab) + 99) % 99);
+  const memberLabel = (id) => jobName(p, id) + (state.anon ? '' : '　' + (p.names[id] || ''));
+  const render = () => {
+    const labs = rows.map((r) => r.lab).filter(Boolean), ids = rows.map((r) => r.id).filter(Boolean);
+    const dupLab = labs.filter((l, i) => labs.indexOf(l) !== i), dupId = ids.filter((x, i) => ids.indexOf(x) !== i);
+    const missing = p.party.filter((id) => !ids.includes(id));
+    $('#posRows').innerHTML = rows.map((r, i) => {
+      const kind = POS_KIND[r.lab];
+      return `<div class="posrow">
+        <select data-i="${i}" data-f="lab" aria-label="ポジション" class="poslab" style="--c:${kind ? COLORS[kind] : 'var(--line-2)'}">
+          <option value="">—</option>${POS_LIST.map((l) => `<option${l === r.lab ? ' selected' : ''}>${l}</option>`).join('')}</select>
+        <select data-i="${i}" data-f="id" aria-label="メンバー（ログにいるジョブ）">
+          <option value="">（未設定）</option>${p.party.map((id) => `<option value="${id}"${id === r.id ? ' selected' : ''}>${esc(memberLabel(id))}</option>`).join('')}</select>
+        <span class="note">${dupLab.includes(r.lab) ? '同じポジションが2つあります' : dupId.includes(r.id) ? '同じメンバーが2つあります' : ''}</span></div>`;
+    }).join('');
+    const warn = missing.length ? '割り当てていないメンバー：' + missing.map((id) => jobName(p, id)).join('、') : '';
+    $('#posWarn').textContent = warn; $('#posWarn').hidden = !warn;
+    $('#posSave').disabled = !!(dupLab.length || dupId.length);
+    $('#posRows').querySelectorAll('select').forEach((s) => (s.onchange = () => { rows[+s.dataset.i][s.dataset.f] = s.value; render(); }));
+  };
+  $('#posAuto').onclick = () => {
+    const au = autoPositions(p, state.analyses[state.sel]);
+    rows.splice(0, rows.length, ...p.party.map((id) => ({ lab: au[id] || '', id })).sort((x, y) => (POS_LIST.indexOf(x.lab) + 99) % 99 - (POS_LIST.indexOf(y.lab) + 99) % 99));
+    render();
+  };
+  $('#posSave').onclick = () => {
+    const map = {};
+    for (const r of rows) if (r.id && r.lab) map[r.id] = r.lab;
+    try { localStorage.setItem(posKey(p), JSON.stringify(map)); } catch (e) { /* ignore */ }
+    posVersion++; dlg.close(); advKey = ''; renderAdv(); updatePosBtn();
+  };
+  $('#posClose').onclick = () => dlg.close();
+  render();
+  dlg.showModal();
+}
+function updatePosBtn() {
+  const p = state.pulls[state.sel], b = $('#posBtn');
+  b.hidden = !(p && rotAvailable());
+  if (b.hidden) return;
+  const cur = positionsOf(p);
+  const order = p.party.filter((id) => cur[id]).sort((x, y) => POS_LIST.indexOf(cur[x]) - POS_LIST.indexOf(cur[y]));
+  b.title = 'ポジション：' + order.map((id) => `${cur[id]} ${jobName(p, id)}`).join(' ／ ');
+}
+$('#posBtn').onclick = openPositions;
+
+// ---------- advice (draft, host only): why a death happened and what would have prevented it ----------
+let advKey = '', advDeath = null, advCur = null;
+let PACT_RECAST = null;
+const recastOf = (name) => {
+  if (!PACT) return 0;
+  if (!PACT_RECAST) { PACT_RECAST = {}; for (const r of Object.values(PACT)) if (r[3] && !(r[0] in PACT_RECAST)) PACT_RECAST[r[0]] = r[3] / 10; }
+  return PACT_RECAST[name] || 0;
+};
+const KIND_TXT = { mit: '被ダメ', boss: '敵の与ダメ', barrier: 'バリア', heal: '回復' };
+function renderAdv() {
+  const el = $('#adv');
+  if (state.view !== 'adv') return;
+  const p = state.pulls[state.sel], a = state.analyses[state.sel];
+  if (!p || !a) return;
+  const key = [state.sel, state.anon, namesState, pactState, advDeath, posVersion].join('|');
+  if (key === advKey) return;
+  advKey = key;
+  if (pactState === 'loading' || pactState === 'none') { el.innerHTML = '<div class="note">スキルのデータを読み込んでいます…</div>'; return; }
+  const deaths = a.deaths.filter((d) => !d.synthetic);
+  if (!deaths.length) { advCur = null; el.innerHTML = '<div class="note">このトライには死亡がないため、アドバイスはありません。</div>'; return; }
+  const rootI = a.root && a.root.death ? deaths.findIndex((d) => d.id === a.root.death.id && d.t === a.root.death.t) : -1;
+  const di = advDeath !== null && deaths[advDeath] ? advDeath : Math.max(0, rootI);
+  const d = deaths[di];
+  const r = WS.advise(p, a, d, { recastOf, shapes: DB.shapes, pulls: state.pulls, analyses: state.analyses });
+  advCur = r;
+  const who = posName(p, r.id), N = (v) => Math.round(v).toLocaleString();
+  const chip = (id) => { const j = p.jobs[id] || '?'; return `<i class="jchip" style="background:${COLORS[roleOf(j)]}">${esc(jobKana(j))}</i>`; };
+  let head;
+  if (r.need && r.need.tooBig) head = `${esc(who)}は${esc(r.ability || '攻撃')}で死亡。最大HPの${(r.dmg / r.mhp).toFixed(1)}倍のダメージで、軽減では耐えられません（ギミック処理の問題）。`;
+  else if (r.need) head = `${esc(who)}は${esc(r.ability)}で死亡。あと <b class="t big">${N(r.shortage + 1)}</b> ダメージ分で耐えられました。`;
+  else head = `${esc(who)}は${esc(r.cause || '死亡')}。`;
+  const need = r.need && !r.need.tooBig ? `<section class="asec"><h3>耐えるのに必要だった量 <span class="atag">ログから計算</span></h3>
+      <div class="akv"><span>被弾前HP</span><b class="t">${N(r.hp)} / ${N(r.mhp)}（${Math.round(r.hp / r.mhp * 100)}%）</b><span>受けたダメージ</span><b class="t">${N(r.dmg)}</b></div>
+      <div class="acards"><div><span>軽減なら</span><b class="t">${r.need.mitPct}% 以上</b></div><div><span>バリアなら</span><b class="t">${N(r.need.barrier)} 以上</b></div>
+      <div><span>回復なら</span><b class="t">${r.need.fullHp ? `HP ${r.need.hpPct}% 以上` : '満タンでも不足'}</b></div></div></section>` : '';
+  const unused = r.need && !r.need.tooBig ? `<section class="asec"><h3>使えたのに使っていない軽減・回復 <span class="atag">${fmt(r.t)} 時点</span></h3>
+      ${r.unused.length ? r.unused.map((u) => `<div class="arow">${chip(u.src)}<span><b>${esc(u.name)}</b>（${esc(positionsOf(p)[u.src] || jobName(p, u.src))}）${u.pct ? `・${KIND_TXT[u.kind]} −${u.pct}%`.replace('バリア −', 'バリア 最大HPの').replace(/(バリア 最大HPの\d+)%/, '$1%') : `・${KIND_TXT[u.kind]}`}${u.note ? `<br><span class="note">${esc(u.note)}</span>` : ''}</span>
+        <span class="t${u.enough ? ' ok' : ''}">${u.everUsed ? Math.round(u.readyFor / 1000) + '秒前から' : 'このトライで未使用'}${u.enough ? '・耐えた' : ''}</span></div>`).join('')
+        : '<div class="note">使える状態のパーティ軽減はありませんでした。</div>'}
+      <div class="note">「耐えた」はその1つだけを足した計算です。％は目安で、物理・魔法の違いは考えていません。</div></section>` : '';
+  const pos = r.position;
+  const posTxt = !pos ? '' : pos.status === 'same' ? `いつもの位置にいました（このギミックを生き残った ${pos.n} トライと比べて${pos.spots.length > 1 ? `。いつもは ${pos.spots.length} か所のどれか` : ''}）。位置の問題ではなさそうです。`
+    : pos.status === 'diff' ? `いつもの位置から <b class="t">${pos.dist.toFixed(1)}m</b> 離れていました（生き残った ${pos.n} トライと比べて）。フィールドに点線でいつもの位置を出しています。`
+    : pos.status === 'varies' ? `トライごとに位置がばらばらで、比べられませんでした（ランダム要素のあるギミックの可能性）。`
+    : `比べられる他のトライがありません（同じギミックを生き残ったトライが2回以上必要です）。`;
+  const posSec = pos ? `<section class="asec"><h3>本来いるべき位置 <span class="atag">他のトライから推測</span></h3><p>${posTxt}</p></section>` : '';
+  const mech = r.mech ? `<section class="asec"><h3>ギミックの種類 <span class="atag">ログから推測</span></h3><p>${esc(r.ability)}：${esc([r.mech.kind, r.mech.shape].filter(Boolean).join('・') || `${r.mech.hits}人に命中`)}<br>
+      <a href="https://www.google.com/search?q=${encodeURIComponent(`${p.zone || ''} ${r.ability} 攻略`)}" target="_blank" rel="noopener">攻略情報を検索する（外部サイト）</a></p></section>` : '';
+  const flow = r.flow.length ? `<section class="asec"><h3>直前の流れ（${esc(who)}）</h3>${r.flow.map((f) => `<div class="aflow ${f.kind}"><span class="t">${fmt(f.t)}</span>
+      ${f.kind === 'hit' ? `<span>${esc(f.name)}</span><span class="t bad">${f.dmg ? '−' + N(f.dmg) : ''}</span>` : `<span>${chip(f.src)}${esc(f.name)}${f.n > 1 ? `（${f.n}人）` : ''}</span><span class="t okc">${f.heal ? '+' + N(f.heal) : f.kind === 'heal' ? '' : '軽減'}</span>`}</div>`).join('')}</section>` : '';
+  el.innerHTML = `<label class="adeath">対象 <select id="advSel">${deaths.map((x, i) => `<option value="${i}"${i === di ? ' selected' : ''}>${fmt(x.t)} ${esc(posName(p, x.id))}${i === rootI ? '（原因）' : ''}</option>`).join('')}</select></label>
+    <p class="ahead"><span class="acls">${esc(d.cause || '')}</span><br>${head}</p>
+    ${need}${unused}${posSec}${mech}${flow}
+    <div class="note rnote">試作のため、ホストだけに表示しています（共有で開いた人には見えません）。「ポジション」で MT〜D4 を設定すると、ポジション名で表示します。</div>`;
+  $('#advSel').onchange = (e) => { advDeath = +e.target.value; advKey = ''; renderAdv(); advSeek(); };
+}
+function advSeek() { if (advCur) { unfollow(); setPlaying(false); seek(advCur.t - 1500); } }
+// on the field: the usual spot(s) for this mechanic (dashed), joined to the player when they were elsewhere
+function drawAdvGhost(p, t) {
+  const r = advCur;
+  if (!r || !r.position || !r.position.spots || !r.position.spots.length || Math.abs(t - r.t) > 6000) return;
+  ctx.save();
+  ctx.setLineDash([4, 3]); ctx.lineWidth = 1.5; ctx.strokeStyle = CV.accent;
+  for (const s of r.position.spots) { ctx.beginPath(); ctx.arc(X(s.x), Y(s.y), L(1.6), 0, Math.PI * 2); ctx.stroke(); }
+  const q = posAt(p.pos[r.id], t);
+  if (q && r.position.status === 'diff' && r.position.usual) {
+    ctx.beginPath(); ctx.moveTo(X(q.x), Y(q.y)); ctx.lineTo(X(r.position.usual.x), Y(r.position.usual.y)); ctx.stroke();
+  }
+  ctx.setLineDash([]); ctx.fillStyle = CV.accent; ctx.font = `700 11px ${CV.font}`; ctx.textAlign = 'center';
+  const s0 = r.position.usual || r.position.spots[0];
+  ctx.fillText('いつもの位置', X(s0.x), Y(s0.y) - L(1.6) - 4);
+  ctx.restore();
+}
+
 // lanes under the field: each player's GCDs (bars) and abilities (diamonds) around the playhead
 const lanesCv = $('#lanes'), lctx = lanesCv.getContext('2d');
 const LANE_H = 30, LANE_RULER = 18, ENEMY_H = 40, LANE_TOP = LANE_RULER + ENEMY_H, LANE_BEFORE = 12000, LANE_AFTER = 8000;
@@ -2648,6 +2823,7 @@ function draw() {
   }
   if (state.view === 'rot') { drawRotFloaters(p, t); drawLanes(); }
   else if (state.view === 'sup') { drawSupFloaters(p, t); drawLanes(); }
+  else if (state.view === 'adv') drawAdvGhost(p, t);
   // floating damage numbers (damage taken; the rotation view shows damage dealt and healing instead)
   ctx.font = 'bold 11px sans-serif';
   if (state.view !== 'rot') for (const g of a.groups) {
@@ -2671,7 +2847,7 @@ function draw() {
   }).join('');
   $('#time').textContent = `${fmt(t)} / ${fmt(p.end)}`;
   renderParty(p, partyState);
-  if (state.view === 'rot') renderRot(); else if (state.view === 'sup') renderSup(); else renderHits(false);
+  if (state.view === 'rot') renderRot(); else if (state.view === 'sup') renderSup(); else if (state.view === 'adv') renderAdv(); else renderHits(false);
   if (state.view === 'board') boardInfo(p, a, t);
 }
 
@@ -2926,5 +3102,13 @@ if (window.__WS_EMBED) {
 window.addEventListener('hashchange', () => location.reload());
 })();
 </script>
+<dialog id="posDlg" aria-labelledby="posTitle">
+  <h2 id="posTitle">ポジション設定</h2>
+  <p class="note">MT〜D4 を誰が担当しているかを選びます。ログにいるメンバーだけを選べ、組み合わせは自由です（T3・H3、学者と賢者、キャスター2人など）。このメンバーの組み合わせごとに、このブラウザに保存します。</p>
+  <div id="posRows"></div>
+  <div id="posWarn" class="poswarn" role="status" hidden></div>
+  <p class="note">自動割り当て：MT は敵のオートアタックを多く受けたタンク、H1 は白魔道士・占星術師を優先、D1・D2 は近接、D3 は遠隔物理、D4 はキャスター。</p>
+  <div class="posbtns"><button id="posAuto" type="button">ログから自動で割り当て</button><span style="flex:1"></span><button id="posClose" type="button">閉じる</button><button id="posSave" type="button" class="pri">保存</button></div>
+</dialog>
 </body>
 </html>

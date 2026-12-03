@@ -1342,6 +1342,137 @@
     return out.sort((x, y) => x.t - y.t);
   }
 
+  // ---- draft: advice for one death (host only, 試作) ----
+  // Party-wide mitigation each job brings: [name, kind, percent]. kind mit = damage taken −%, boss = on the enemy
+  // (works only when that enemy is the attacker), barrier = barrier of % of max HP (0 = amount varies).
+  // Percentages are rough guides; physical/magic differences are not considered.
+  const PARTY_MIT = {
+    PLD: [['ディヴァインヴェール', 'barrier', 10], ['パッセージ・オブ・アームズ', 'mit', 15], ['リプライザル', 'boss', 10]],
+    WAR: [['シェイクオフ', 'barrier', 15], ['リプライザル', 'boss', 10]],
+    DRK: [['ダークミッショナリー', 'mit', 10], ['リプライザル', 'boss', 10]],
+    GNB: [['ハート・オブ・ライト', 'mit', 10], ['リプライザル', 'boss', 10]],
+    WHM: [['テンパランス', 'mit', 10], ['リタージー・オブ・ベル', 'heal', 0], ['プレナリーインダルジェンス', 'heal', 0]],
+    SCH: [['疾風怒濤の計', 'mit', 10], ['展開戦術', 'barrier', 0], ['フェイイルミネーション', 'mit', 5], ['サモン・セラフィム', 'barrier', 0], ['秘策', 'barrier', 0]],
+    AST: [['運命の輪', 'mit', 10], ['ニュートラルセクト', 'barrier', 0], ['マクロコスモス', 'heal', 0], ['ホロスコープ', 'heal', 0]],
+    SGE: [['ケーラコレ', 'mit', 10], ['ホーリズム', 'mit', 10], ['パンハイマ', 'barrier', 0], ['フィジスII', 'heal', 0]],
+    MNK: [['牽制', 'boss', 10]], DRG: [['牽制', 'boss', 10]], NIN: [['牽制', 'boss', 10]], SAM: [['牽制', 'boss', 10]],
+    RPR: [['牽制', 'boss', 10]], VPR: [['牽制', 'boss', 10]],
+    BRD: [['トルバドゥール', 'mit', 15], ['地神のミンネ', 'heal', 0]], MCH: [['タクティシャン', 'mit', 15], ['ディスマントル', 'boss', 10]],
+    DNC: [['守りのサンバ', 'mit', 15], ['癒しのワルツ', 'heal', 0]],
+    BLM: [['アドル', 'boss', 10]], SMN: [['アドル', 'boss', 10]], RDM: [['アドル', 'boss', 10], ['マジックバリア', 'mit', 10]],
+    PCT: [['アドル', 'boss', 10], ['テンペラグラッサ', 'barrier', 0]],
+  };
+  // recastOf(name) -> seconds (from the player action table), or 0 when unknown
+  function advise(pull, an, death, opts) {
+    const o = opts || {};
+    const recastOf = o.recastOf || (() => 0);
+    const T = death.blow ? death.blow.t : death.t;
+    const dmg = death.blow ? death.blow.dmg : 0, hp = death.hpBefore, mhp = death.mhp;
+    const res = { id: death.id, t: T, deathT: death.t, cls: death.cls, cause: death.cause, ability: death.ability, attacker: death.boss || '',
+      dmg, hp, mhp, shortage: null, need: null, unused: [], flow: [], mech: null, position: null };
+    // how much more it took to survive
+    if (dmg && hp !== null && hp !== undefined && mhp) {
+      res.shortage = dmg - hp;
+      if (dmg >= mhp * 1.6) res.need = { tooBig: true };
+      else if (res.shortage >= 0) {
+        res.need = { mitPct: Math.max(1, Math.ceil((1 - hp / dmg) * 1000) / 10), barrier: res.shortage + 1, hpPct: Math.min(100, Math.ceil((dmg + 1) / mhp * 100)), fullHp: dmg < mhp };
+      }
+    }
+    // party mitigation that was ready at that moment and not used
+    const alive = (id) => !an.deaths.some((d) => d.id === id && d.t <= T && (d.raisedAt === undefined || d.raisedAt === null || d.raisedAt > T));
+    const uses = supportUses(pull);
+    const fromOtherEnemy = res.attacker && an.lastBoss && res.attacker !== an.lastBoss;
+    // only when the death was a matter of numbers (not an instant kill, a wall or a hit far beyond max HP)
+    const numeric = res.need && !res.need.tooBig;
+    for (const id of numeric ? pull.party : []) {
+      if (!alive(id)) continue;
+      for (const [name, kind, pct] of PARTY_MIT[pull.jobs[id]] || []) {
+        if (kind === 'heal' && !res.need.fullHp) continue;
+        const rc = recastOf(name) * 1000;
+        const last = uses.filter((u) => u.src === id && u.name === name && u.t <= T).pop();
+        // effect still running from a recent use: it was used, not forgotten
+        if (last && T - last.t < 15000) continue;
+        const readyAt = last ? last.t + rc : 0;
+        if (last && !rc) continue;
+        if (readyAt > T) continue;
+        const e = { src: id, name, kind, pct, readyFor: T - readyAt, everUsed: !!uses.find((u) => u.src === id && u.name === name) };
+        if (res.need && !res.need.tooBig && res.shortage >= 0) {
+          if (kind === 'mit' || kind === 'boss') e.enough = pct / 100 > 1 - hp / dmg;
+          else if (kind === 'barrier' && pct) e.enough = mhp * pct / 100 > res.shortage;
+        }
+        if (kind === 'boss' && fromOtherEnemy) e.note = `攻撃した「${res.attacker}」にかけた場合のみ`;
+        res.unused.push(e);
+      }
+    }
+    const order = { true: 0, undefined: 1, false: 2 };
+    res.unused.sort((x, y) => order[x.enough] - order[y.enough] || y.readyFor - x.readyFor);
+    // the last seconds before the blow: damage the player took, party heals and mitigation used
+    for (const r of death.recent || []) res.flow.push({ t: r.t, kind: 'hit', name: r.name, dmg: r.dmg, hp: r.hp, mhp: r.mhp });
+    const from = (death.recent && death.recent.length ? death.recent[0].t : T - 10000) - 3000;
+    for (const u of uses) {
+      if (u.t < from || u.t > T) continue;
+      const onVictim = (u.h || []).find((h) => h[0] === death.id);
+      if (u.kind === 'heal' && !onVictim && u.n < 3) continue;
+      if (u.atk && !onVictim) continue;
+      res.flow.push({ t: u.t, kind: u.kind, name: u.name, src: u.src, heal: onVictim ? onVictim[1] : 0, n: u.n });
+    }
+    res.flow.sort((x, y) => x.t - y.t);
+    // what kind of mechanic: resolutions of the same action at that moment
+    if (death.blow && death.blow.id) {
+      const gs = an.groups.filter((g) => g.id === death.blow.id && Math.abs(g.t - T) < 1200);
+      const n = gs.map((g) => new Set(g.hits.map((h) => h.tgt)).size);
+      const sh = o.shapes ? o.shapes[death.blow.id] : null;
+      let kind = '';
+      if (gs.length >= 2 && n.every((k) => k >= 2)) kind = `頭割り（${Math.round(n.reduce((s, k) => s + k, 0) / n.length)}人）×${gs.length}`;
+      else if (gs.length >= 3 && n.every((k) => k === 1)) kind = `個人対象 ×${gs.length}（散開）`;
+      else if (gs.length === 1 && n[0] >= 2 && sh && (sh.ct === 2 || sh.ct === 5)) kind = `頭割り（${n[0]}人）`;
+      const shape = !sh ? '' : sh.ct === 3 || sh.ct === 13 ? `扇範囲 ${sh.r}m` : sh.ct === 4 || sh.ct === 12 || sh.ct === 8 ? `直線範囲 ${sh.r}m` : sh.ct === 10 ? `ドーナツ範囲 ${sh.r}m` : sh.ct === 11 ? `十字範囲 ${sh.r}m` : sh.r ? `円範囲 ${sh.r}m` : '';
+      res.mech = { kind, shape, hits: n.reduce((s, k) => s + k, 0) };
+    }
+    // where the player usually stands for this mechanic: the same resolution (nth time this action went off)
+    // in other pulls of the same fight, where the player was not killed by it
+    if (death.blow && death.blow.id && o.pulls && o.analyses) {
+      const times = (pl, al) => {
+        const ts = [];
+        for (const g of al.groups) if (g.id === death.blow.id && !ts.some((x) => Math.abs(x - g.t) < 1500)) ts.push(g.t);
+        return ts.sort((x, y) => x - y);
+      };
+      const k = times(pull, an).findIndex((x) => Math.abs(x - T) < 1500);
+      const here = sampleAt(pull.pos[death.id], T);
+      const pts = [];
+      o.pulls.forEach((pl, i) => {
+        if (pl === pull || pl.zoneId !== pull.zoneId || !pl.pos[death.id]) return;
+        const al = o.analyses[i];
+        if (!al) return;
+        const t2 = times(pl, al)[k];
+        if (t2 === undefined) return;
+        if (al.deaths.some((d) => d.id === death.id && d.t <= t2 + 1500 && (d.raisedAt === undefined || d.raisedAt === null || d.raisedAt > t2))) return;
+        const s = sampleAt(pl.pos[death.id], t2);
+        if (s) pts.push({ x: s[1], y: s[2], pull: pl.index });
+      });
+      if (!here || k < 0) res.position = { status: 'nodata', n: 0 };
+      else if (pts.length < 2) res.position = { status: 'nodata', n: pts.length, cur: { x: here[1], y: here[2] } };
+      else {
+        // group the usual spots (a mechanic can send the same player to one of a few places, e.g. north or south stack)
+        const R = 5, cl = [];
+        for (const q of pts) {
+          const c = cl.find((c) => Math.hypot(c.x - q.x, c.y - q.y) <= R);
+          if (c) { c.pts.push(q); c.x = c.pts.reduce((s, z) => s + z.x, 0) / c.pts.length; c.y = c.pts.reduce((s, z) => s + z.y, 0) / c.pts.length; }
+          else cl.push({ x: q.x, y: q.y, pts: [q] });
+        }
+        cl.sort((a, b) => b.pts.length - a.pts.length);
+        const spots = cl.filter((c) => c.pts.length >= 2);
+        const covered = spots.reduce((s, c) => s + c.pts.length, 0) / pts.length;
+        const near = spots.map((c) => ({ c, d: Math.hypot(here[1] - c.x, here[2] - c.y) })).sort((a, b) => a.d - b.d)[0];
+        const status = !spots.length || covered < 0.7 || spots.length > 3 ? 'varies' : near.d <= R ? 'same' : 'diff';
+        res.position = { status, n: pts.length, cur: { x: here[1], y: here[2] }, pts,
+          spots: spots.map((c) => ({ x: c.x, y: c.y, n: c.pts.length })), dist: near ? near.d : null,
+          usual: near ? { x: near.c.x, y: near.c.y } : null };
+      }
+    }
+    return res;
+  }
+
   function rotation(pull, table) {
     if (pull._rot && pull._rot.table === table) return pull._rot;
     const acts = pull.pacts || [];
@@ -1426,7 +1557,7 @@
     return { pct: Math.min(1, covered / usable), usable, covered, n: P.gcds.filter((g) => g.t >= a && g.t < b).length };
   }
 
-  const api = { CHANNEL_FX, supportUses, backfill, GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
+  const api = { CHANNEL_FX, supportUses, advise, PARTY_MIT, backfill, GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WipeScope = api;
 })(typeof window !== 'undefined' ? window : globalThis);
