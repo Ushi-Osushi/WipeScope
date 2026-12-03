@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Board, W, boardSize, rotatePatch } from '../components/Board';
 import { ConfirmDialog, Modal, Toasts, useToasts } from '../components/ui';
 import { backend } from '../lib/backend';
-import { MAX_DRAW_POINTS, PALETTE, SHAPE_OPTIONS, TYPE_OPTIONS, WAYMARKS, baseObject, convertType } from '../lib/defaults';
+import { KINDS, MAX_DRAW_POINTS, PALETTE, SHAPE_OPTIONS, TYPE_OPTIONS, WAYMARKS, baseObject, convertType } from '../lib/defaults';
 import type { AoeShape, BoardObject, ObjType, SnapshotSummary } from '../lib/types';
 import { useRoom, type ResetMode } from '../lib/useRoom';
 import { clamp01, errorMessage, loadDisplayName, saveDisplayName, shortId } from '../lib/util';
@@ -21,13 +21,7 @@ const RESET_TEXT: Record<ResetMode, { title: string; message: string; label: str
 
 /** embed = WipeScope の「ボード」タブの中で表示（共有・参加者表示なし、最初から編集できる） */
 /** 「動かせるもの」の切り替え（種類ごと） */
-const MOVE_KINDS: { type: ObjType; label: string; title: string }[] = [
-  { type: 'player', label: 'プレイヤー', title: 'プレイヤーの駒（ペットを含む）' },
-  { type: 'aoe', label: '範囲', title: '攻撃範囲や、設置した回復・軽減の範囲' },
-  { type: 'enemy', label: '敵', title: 'BOSS・敵' },
-  { type: 'waymark', label: 'マーカー', title: 'フィールドマーカー' },
-  { type: 'drawing', label: '手書き・線', title: 'フリーハンドの線・テザー' },
-];
+const MOVE_KINDS = KINDS;
 const ALL_MOVABLE: Record<ObjType, boolean> = { player: true, aoe: true, enemy: true, waymark: true, drawing: true };
 // WipeScope 内では、最初はプレイヤーだけ動かせる（範囲や敵を誤ってつかまないように）。
 // トライを切り替えても、このページを開いている間は切り替えた状態を引き継ぐ
@@ -170,16 +164,16 @@ export function RoomPage({ roomId, embed = false }: { roomId: string; embed?: bo
   };
   duplicateRef.current = duplicate;
 
-  /** ＋オブジェクトを追加：まずプレイヤー駒として追加し、種類はパネルで変更する */
-  const addObject = () => {
+  /** 追加：選んだ種類（プレイヤー／範囲／敵／手書き・線）で盤面中央に追加する */
+  const addObject = (type: Exclude<ObjType, 'waymark'>) => {
     const base = baseObject({
-      type: 'player',
+      type,
       x: 0.5 + (Math.random() - 0.5) * 0.08,
       y: 0.5 + (Math.random() - 0.5) * 0.08,
       z: nextZ(r.objects),
     });
-    const obj = { ...base, ...convertType(base, 'player', r.objects) };
-    allowMove('player');
+    const obj = { ...base, ...convertType(base, type, r.objects) };
+    allowMove(type);
     if (r.addObjects([obj])) setSelectedId(obj.id);
   };
 
@@ -367,10 +361,15 @@ export function RoomPage({ roomId, embed = false }: { roomId: string; embed?: bo
           <div className="panel-body">
             <section>
               <h3>追加</h3>
-              <button className="btn wide" onClick={addObject} disabled={readOnly} title="盤面中央に追加します。種類は「選択中のオブジェクト」で変更できます">
-                ＋ オブジェクトを追加
-              </button>
-              <div className="sub-label">フィールドマーカー</div>
+              <div className="addkinds">
+                {TYPE_OPTIONS.map((t) => (
+                  <button key={t.value} className="btn" onClick={() => addObject(t.value)} disabled={readOnly}
+                    title={`${KINDS.find((k) => k.type === t.value)?.title ?? t.label}を盤面中央に追加します${t.value === 'drawing' ? '（追加したら盤面をドラッグして描きます）' : ''}`}>
+                    ＋ {t.label}
+                  </button>
+                ))}
+              </div>
+              <div className="sub-label">マーカー</div>
               <div className="waymarks">
                 {WAYMARKS.map((w) => (
                   <button
@@ -700,7 +699,7 @@ function SelectedEditor(p: {
       </label>
 
       {o.type === 'waymark' ? (
-        <div className="muted small">種類：フィールドマーカー</div>
+        <div className="muted small">種類：マーカー</div>
       ) : (
         <label>
           種類

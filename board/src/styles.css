@@ -107,6 +107,7 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 .row { display: flex; gap: 6px; flex-wrap: wrap; }
 .row .btn { flex: 1; }
 .col { display: flex; flex-direction: column; gap: 6px; }
+.addkinds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .sub-label { font-size: 12px; color: var(--muted); margin: 10px 0 6px; }
 .segmented { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .segmented button { flex: 1; padding: 7px; background: var(--bg3); color: var(--muted); border: none; font: inherit; cursor: pointer; }

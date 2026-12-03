@@ -25,12 +25,20 @@ export const ROLES: { label: string; color: string }[] = [
   { label: 'D4', color: RED },
 ];
 
-export const TYPE_OPTIONS: { value: Exclude<ObjType, 'waymark'>; label: string }[] = [
-  { value: 'player', label: 'プレイヤー' },
-  { value: 'aoe', label: '攻撃範囲' },
-  { value: 'enemy', label: 'BOSS' },
-  { value: 'drawing', label: 'フリーハンド' },
+/**
+ * オブジェクトの種類（名前と並び）。「動かせるもの」「追加」「種類」の選択肢はすべてこれを使う
+ */
+export const KINDS: { type: ObjType; label: string; title: string }[] = [
+  { type: 'player', label: 'プレイヤー', title: 'プレイヤーの駒（ペットを含む）' },
+  { type: 'aoe', label: '範囲', title: '攻撃範囲や、設置した回復・軽減の範囲' },
+  { type: 'enemy', label: '敵', title: 'BOSS・敵' },
+  { type: 'waymark', label: 'マーカー', title: 'フィールドマーカー' },
+  { type: 'drawing', label: '手書き・線', title: 'フリーハンドの線・テザー' },
 ];
+
+export const TYPE_OPTIONS: { value: Exclude<ObjType, 'waymark'>; label: string }[] = KINDS
+  .filter((k): k is (typeof KINDS)[number] & { type: Exclude<ObjType, 'waymark'> } => k.type !== 'waymark')
+  .map((k) => ({ value: k.type, label: k.label }));
 
 export const SHAPE_OPTIONS: { value: AoeShape; label: string }[] = [
   { value: 'circle', label: '円' },

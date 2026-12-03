@@ -1,5 +1,5 @@
 // Offline cache: network first, fall back to cache.
-const CACHE = 'wipescope-v39';
+const CACHE = 'wipescope-v40';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './vendor/peerjs.min.js', './shapes.json'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => {

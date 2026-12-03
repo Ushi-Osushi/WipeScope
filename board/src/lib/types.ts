@@ -1,6 +1,6 @@
 /**
  * 盤面に置くオブジェクトの種類
- * player=プレイヤー駒 / aoe=攻撃範囲 / enemy=BOSS / drawing=フリーハンド / waymark=フィールドマーカー
+ * player=プレイヤー / aoe=範囲 / enemy=敵 / drawing=手書き・線 / waymark=マーカー（画面上の名前は defaults.ts の KINDS）
  */
 export type ObjType = 'player' | 'aoe' | 'enemy' | 'drawing' | 'waymark';
 export type AoeShape = 'circle' | 'donut' | 'fan' | 'line';
