@@ -1448,7 +1448,7 @@
         if (t2 === undefined) return;
         if (al.deaths.some((d) => d.id === death.id && d.t <= t2 + 1500 && (d.raisedAt === undefined || d.raisedAt === null || d.raisedAt > t2))) return;
         const s = sampleAt(pl.pos[death.id], t2);
-        if (s) pts.push({ x: s[1], y: s[2], pull: pl.index });
+        if (s) pts.push({ x: s[1], y: s[2], pull: pl.index, t: t2 });
       });
       if (!here || k < 0) res.position = { status: 'nodata', n: 0 };
       else if (pts.length < 2) res.position = { status: 'nodata', n: pts.length, cur: { x: here[1], y: here[2] } };
@@ -1465,7 +1465,14 @@
         const covered = spots.reduce((s, c) => s + c.pts.length, 0) / pts.length;
         const near = spots.map((c) => ({ c, d: Math.hypot(here[1] - c.x, here[2] - c.y) })).sort((a, b) => a.d - b.d)[0];
         const status = !spots.length || covered < 0.7 || spots.length > 3 ? 'varies' : near.d <= R ? 'same' : 'diff';
-        res.position = { status, n: pts.length, cur: { x: here[1], y: here[2] }, pts,
+        // the pull that best shows the usual movement: the one closest to the centre of the usual spot nearest
+        // to where the player was (its real movement is replayed as a ghost, not an average of several pulls)
+        let model = null;
+        if (near && status !== 'varies') {
+          const q = near.c.pts.slice().sort((a, b) => Math.hypot(a.x - near.c.x, a.y - near.c.y) - Math.hypot(b.x - near.c.x, b.y - near.c.y))[0];
+          model = { pull: q.pull, t: q.t };
+        }
+        res.position = { status, n: pts.length, cur: { x: here[1], y: here[2] }, pts, model,
           spots: spots.map((c) => ({ x: c.x, y: c.y, n: c.pts.length })), dist: near ? near.d : null,
           usual: near ? { x: near.c.x, y: near.c.y } : null };
       }

@@ -180,6 +180,9 @@ body.view-adv [data-fold=verdict], body.view-adv [data-fold=hits], body.view-adv
 .asec { border-top: 1px solid var(--line); padding: 12px 0; }
 .asec h3 { margin: 0 0 8px; font-size: 12.5px; display: flex; align-items: center; }
 .asec p { margin: 0; font-size: 12.5px; line-height: 1.7; color: var(--dim); }
+.ghostnote { margin-top: 8px !important; }
+.ghostnote b { color: var(--accent); font-weight: 700; }
+.advplay { margin-top: 10px; min-height: 36px; padding: 0 14px; }
 .akv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12.5px; color: var(--dim); }
 .akv b { text-align: right; color: var(--ink); font-size: 15px; font-weight: 600; }
 .acards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }

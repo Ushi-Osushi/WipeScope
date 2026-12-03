@@ -194,6 +194,9 @@ body.view-adv [data-fold=verdict], body.view-adv [data-fold=hits], body.view-adv
 .asec { border-top: 1px solid var(--line); padding: 12px 0; }
 .asec h3 { margin: 0 0 8px; font-size: 12.5px; display: flex; align-items: center; }
 .asec p { margin: 0; font-size: 12.5px; line-height: 1.7; color: var(--dim); }
+.ghostnote { margin-top: 8px !important; }
+.ghostnote b { color: var(--accent); font-weight: 700; }
+.advplay { margin-top: 10px; min-height: 36px; padding: 0 14px; }
 .akv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12.5px; color: var(--dim); }
 .akv b { text-align: right; color: var(--ink); font-size: 15px; font-weight: 600; }
 .acards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
@@ -2083,7 +2086,7 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
         if (t2 === undefined) return;
         if (al.deaths.some((d) => d.id === death.id && d.t <= t2 + 1500 && (d.raisedAt === undefined || d.raisedAt === null || d.raisedAt > t2))) return;
         const s = sampleAt(pl.pos[death.id], t2);
-        if (s) pts.push({ x: s[1], y: s[2], pull: pl.index });
+        if (s) pts.push({ x: s[1], y: s[2], pull: pl.index, t: t2 });
       });
       if (!here || k < 0) res.position = { status: 'nodata', n: 0 };
       else if (pts.length < 2) res.position = { status: 'nodata', n: pts.length, cur: { x: here[1], y: here[2] } };
@@ -2100,7 +2103,14 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
         const covered = spots.reduce((s, c) => s + c.pts.length, 0) / pts.length;
         const near = spots.map((c) => ({ c, d: Math.hypot(here[1] - c.x, here[2] - c.y) })).sort((a, b) => a.d - b.d)[0];
         const status = !spots.length || covered < 0.7 || spots.length > 3 ? 'varies' : near.d <= R ? 'same' : 'diff';
-        res.position = { status, n: pts.length, cur: { x: here[1], y: here[2] }, pts,
+        // the pull that best shows the usual movement: the one closest to the centre of the usual spot nearest
+        // to where the player was (its real movement is replayed as a ghost, not an average of several pulls)
+        let model = null;
+        if (near && status !== 'varies') {
+          const q = near.c.pts.slice().sort((a, b) => Math.hypot(a.x - near.c.x, a.y - near.c.y) - Math.hypot(b.x - near.c.x, b.y - near.c.y))[0];
+          model = { pull: q.pull, t: q.t };
+        }
+        res.position = { status, n: pts.length, cur: { x: here[1], y: here[2] }, pts, model,
           spots: spots.map((c) => ({ x: c.x, y: c.y, n: c.pts.length })), dist: near ? near.d : null,
           usual: near ? { x: near.c.x, y: near.c.y } : null };
       }
@@ -3979,10 +3989,12 @@ function renderAdv() {
       <div class="note">「耐えた」はその1つだけを足した計算です。％は目安で、物理・魔法の違いは考えていません。</div></section>` : '';
   const pos = r.position;
   const posTxt = !pos ? '' : pos.status === 'same' ? `いつもの位置にいました（このギミックを生き残った ${pos.n} トライと比べて${pos.spots.length > 1 ? `。いつもは ${pos.spots.length} か所のどれか` : ''}）。位置の問題ではなさそうです。`
-    : pos.status === 'diff' ? `いつもの位置から <b class="t">${pos.dist.toFixed(1)}m</b> 離れていました（生き残った ${pos.n} トライと比べて）。フィールドに点線でいつもの位置を出しています。`
+    : pos.status === 'diff' ? `いつもの位置から <b class="t">${pos.dist.toFixed(1)}m</b> 離れていました（生き残った ${pos.n} トライと比べて）。`
     : pos.status === 'varies' ? `トライごとに位置がばらばらで、比べられませんでした（ランダム要素のあるギミックの可能性）。`
     : `比べられる他のトライがありません（同じギミックを生き残ったトライが2回以上必要です）。`;
-  const posSec = pos ? `<section class="asec"><h3>本来いるべき位置 <span class="atag">他のトライから推測</span></h3><p>${posTxt}</p></section>` : '';
+  const ghost = pos && pos.model ? `<p class="ghostnote">フィールドに、#${pos.model.pull} のトライでの動きを<b>金色の点線（いつもの動き）</b>で重ねています。実線は今回の動きです（死亡の ${GH_BEFORE / 1000} 秒前から）。</p>
+      <button type="button" id="advPlay" class="advplay">動きを比べる（${fmt(Math.max(0, r.t - 8000))} から再生）</button>` : '';
+  const posSec = pos ? `<section class="asec"><h3>本来いるべき位置 <span class="atag">他のトライから推測</span></h3><p>${posTxt}</p>${ghost}</section>` : '';
   const mech = r.mech ? `<section class="asec"><h3>ギミックの種類 <span class="atag">ログから推測</span></h3><p>${esc(r.ability)}：${esc([r.mech.kind, r.mech.shape].filter(Boolean).join('・') || `${r.mech.hits}人に命中`)}<br>
       <a href="https://www.google.com/search?q=${encodeURIComponent(`${p.zone || ''} ${r.ability} 攻略`)}" target="_blank" rel="noopener">攻略情報を検索する（外部サイト）</a></p></section>` : '';
   const flow = r.flow.length ? `<section class="asec"><h3>直前の流れ（${esc(who)}）</h3>${r.flow.map((f) => `<div class="aflow ${f.kind}"><span class="t">${fmt(f.t)}</span>
@@ -3992,22 +4004,62 @@ function renderAdv() {
     ${need}${unused}${posSec}${mech}${flow}
     <div class="note rnote">試作のため、ホストだけに表示しています（共有で開いた人には見えません）。「ポジション」で MT〜D4 を設定すると、ポジション名で表示します。</div>`;
   $('#advSel').onchange = (e) => { advDeath = +e.target.value; advKey = ''; renderAdv(); advSeek(); };
+  if ($('#advPlay')) $('#advPlay').onclick = () => { unfollow(); seek(Math.max(0, r.t - 8000)); setPlaying(true); };
 }
 function advSeek() { if (advCur) { unfollow(); setPlaying(false); seek(advCur.t - 1500); } }
-// on the field: the usual spot(s) for this mechanic (dashed), joined to the player when they were elsewhere
+// on the field, around the moment of the death: the usual spot(s) (dashed rings), the player's real path (solid) and
+// the usual movement replayed from a model pull as a ghost (gold, dashed), so both can be followed side by side
+const GH_BEFORE = 12000, GH_AFTER = 3000;
 function drawAdvGhost(p, t) {
-  const r = advCur;
-  if (!r || !r.position || !r.position.spots || !r.position.spots.length || Math.abs(t - r.t) > 6000) return;
+  const r = advCur, pos = r && r.position;
+  if (!pos) return;
+  const o = t - r.t;
+  if (o < -GH_BEFORE || o > GH_AFTER) return;
   ctx.save();
-  ctx.setLineDash([4, 3]); ctx.lineWidth = 1.5; ctx.strokeStyle = CV.accent;
-  for (const s of r.position.spots) { ctx.beginPath(); ctx.arc(X(s.x), Y(s.y), L(1.6), 0, Math.PI * 2); ctx.stroke(); }
-  const q = posAt(p.pos[r.id], t);
-  if (q && r.position.status === 'diff' && r.position.usual) {
-    ctx.beginPath(); ctx.moveTo(X(q.x), Y(q.y)); ctx.lineTo(X(r.position.usual.x), Y(r.position.usual.y)); ctx.stroke();
+  ctx.lineWidth = 1.5; ctx.strokeStyle = CV.accent; ctx.fillStyle = CV.accent; ctx.textAlign = 'center';
+  if (pos.spots && pos.spots.length && o > -6000) {
+    ctx.setLineDash([4, 3]); ctx.globalAlpha = 0.8;
+    for (const sp of pos.spots) { ctx.beginPath(); ctx.arc(X(sp.x), Y(sp.y), L(1.6), 0, Math.PI * 2); ctx.stroke(); }
   }
-  ctx.setLineDash([]); ctx.fillStyle = CV.accent; ctx.font = `700 11px ${CV.font}`; ctx.textAlign = 'center';
-  const s0 = r.position.usual || r.position.spots[0];
-  ctx.fillText('いつもの位置', X(s0.x), Y(s0.y) - L(1.6) - 4);
+  const m = pos.model && state.pulls.find((x) => x.index === pos.model.pull);
+  const arr = m && m.pos[r.id];
+  const gNow = arr ? posAt(arr, pos.model.t + o) : null;
+  if (pos.spots && pos.spots.length && o > -6000) {
+    // the spot's own label, unless the ghost is standing on it (its label says the same)
+    const s0 = pos.usual || pos.spots[0];
+    if (!gNow || Math.hypot(gNow.x - s0.x, gNow.y - s0.y) > 4) {
+      ctx.globalAlpha = 1; ctx.setLineDash([]); ctx.font = `700 11px ${CV.font}`; ctx.fillStyle = CV.accent;
+      ctx.fillText('いつもの位置', X(s0.x), Y(s0.y) - L(1.6) - 4);
+    }
+  }
+  if (arr) {
+    const path = (a, base, dash, col, alpha) => {
+      ctx.beginPath(); ctx.setLineDash(dash); ctx.strokeStyle = col; ctx.globalAlpha = alpha; ctx.lineWidth = 2;
+      let first = true;
+      for (let k = -GH_BEFORE; k <= Math.min(o, GH_AFTER); k += 200) {
+        const q = posAt(a, base + k);
+        if (!q) continue;
+        if (first) { ctx.moveTo(X(q.x), Y(q.y)); first = false; } else ctx.lineTo(X(q.x), Y(q.y));
+      }
+      ctx.stroke();
+    };
+    path(p.pos[r.id], r.t, [], COLORS[roleOf(p.jobs[r.id])], 0.55);
+    path(arr, pos.model.t, [5, 4], CV.accent, 0.9);
+    const g = gNow, q = posAt(p.pos[r.id], t), GR = Math.max(13, L(1.2));
+    if (g) {
+      if (q && Math.hypot(q.x - g.x, q.y - g.y) > 2) {
+        ctx.setLineDash([2, 3]); ctx.globalAlpha = 0.7; ctx.lineWidth = 1; ctx.strokeStyle = CV.accent;
+        ctx.beginPath(); ctx.moveTo(X(q.x), Y(q.y)); ctx.lineTo(X(g.x), Y(g.y)); ctx.stroke();
+      }
+      ctx.globalAlpha = 1; ctx.setLineDash([3, 2]); ctx.lineWidth = 2; ctx.strokeStyle = CV.accent;
+      ctx.beginPath(); ctx.arc(X(g.x), Y(g.y), GR, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(201,167,95,.18)'; ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = CV.accent; ctx.font = `700 13px ${CV.font}`; ctx.textBaseline = 'middle';
+      ctx.fillText(jobKana(p.jobs[r.id] || '?'), X(g.x), Y(g.y) + 0.5);
+      ctx.textBaseline = 'alphabetic'; ctx.font = `700 10.5px ${CV.font}`;
+      ctx.fillText(`いつもの動き（#${pos.model.pull}）`, X(g.x), Y(g.y) + GR + 13);
+    }
+  }
   ctx.restore();
 }
 
