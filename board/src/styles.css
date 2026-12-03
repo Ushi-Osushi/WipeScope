@@ -218,3 +218,9 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 .image-meta { display: flex; flex-direction: column; gap: 4px; flex: 1; }
 .usage ul { margin: 0; padding-left: 16px; }
 .badge { display: inline-block; padding: 1px 8px; border-radius: 4px; background: #3a3215; color: #f2d88a; font-size: 11px; }
+
+/* 動かせるもの（種類ごとの切り替え） */
+.movebar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--bg2, var(--bg)); }
+.movebar-label { font-size: 12px; color: var(--muted); margin-right: 4px; }
+.movechip { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg3); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.movechip.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }

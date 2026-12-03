@@ -20,6 +20,19 @@ const RESET_TEXT: Record<ResetMode, { title: string; message: string; label: str
 };
 
 /** embed = WipeScope の「ボード」タブの中で表示（共有・参加者表示なし、最初から編集できる） */
+/** 「動かせるもの」の切り替え（種類ごと） */
+const MOVE_KINDS: { type: ObjType; label: string; title: string }[] = [
+  { type: 'player', label: 'プレイヤー', title: 'プレイヤーの駒（ペットを含む）' },
+  { type: 'aoe', label: '範囲', title: '攻撃範囲や、設置した回復・軽減の範囲' },
+  { type: 'enemy', label: '敵', title: 'BOSS・敵' },
+  { type: 'waymark', label: 'マーカー', title: 'フィールドマーカー' },
+  { type: 'drawing', label: '手書き・線', title: 'フリーハンドの線・テザー' },
+];
+const ALL_MOVABLE: Record<ObjType, boolean> = { player: true, aoe: true, enemy: true, waymark: true, drawing: true };
+// WipeScope 内では、最初はプレイヤーだけ動かせる（範囲や敵を誤ってつかまないように）。
+// トライを切り替えても、このページを開いている間は切り替えた状態を引き継ぐ
+let embedMovable: Record<ObjType, boolean> = { player: true, aoe: false, enemy: false, waymark: false, drawing: false };
+
 export function RoomPage({ roomId, embed = false }: { roomId: string; embed?: boolean }) {
   const { toasts, push } = useToasts();
   const [myName, setMyName] = useState<string | null>(() => loadDisplayName() || (embed ? '自分' : null));
@@ -27,7 +40,17 @@ export function RoomPage({ roomId, embed = false }: { roomId: string; embed?: bo
   const r = useRoom(roomId, myName, onError);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [readOnly, setReadOnly] = useState(!embed); // 初期状態は誤操作防止のため「閲覧のみ」（WipeScope 内では最初から編集できる）
+  const [readOnly, setReadOnly] = useState(!embed);
+  const [movable, setMovableState] = useState<Record<ObjType, boolean>>(() => (embed ? embedMovable : ALL_MOVABLE));
+  const setMovable = useCallback((fn: (m: Record<ObjType, boolean>) => Record<ObjType, boolean>) => {
+    setMovableState((m) => {
+      const n = fn(m);
+      if (embed) embedMovable = n;
+      return n;
+    });
+  }, [embed]);
+  /** 追加したり種類を変えたりしたものは、その場で動かせるようにする */
+  const allowMove = useCallback((type: ObjType) => setMovable((m) => (m[type] ? m : { ...m, [type]: true })), [setMovable]); // 初期状態は誤操作防止のため「閲覧のみ」（WipeScope 内では最初から編集できる）
   const [confirmReset, setConfirmReset] = useState<ResetMode | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -41,6 +64,10 @@ export function RoomPage({ roomId, embed = false }: { roomId: string; embed?: bo
   const [draft, setDraft] = useState<{ id: string; strokes: [number, number][][] }>({ id: '', strokes: [] });
 
   const selected = r.objects.find((o) => o.id === selectedId) ?? null;
+  // 動かせない種類にしたら、選択も外す
+  useEffect(() => {
+    if (selected && !movable[selected.type]) setSelectedId(null);
+  }, [selected, movable]);
   const drawTarget =
     selected && selected.type === 'drawing' && (selected.props.paths ?? []).length === 0 && !readOnly && !selected.locked ? selected : null;
   const draftStrokes = drawTarget && draft.id === drawTarget.id ? draft.strokes : [];
@@ -135,6 +162,7 @@ export function RoomPage({ roomId, embed = false }: { roomId: string; embed?: bo
       locked: false,
       props: JSON.parse(JSON.stringify(src.props)),
     };
+    allowMove(copy.type);
     if (r.addObjects([copy])) {
       setSelectedId(copy.id);
       push('コピーしました');
@@ -151,6 +179,7 @@ export function RoomPage({ roomId, embed = false }: { roomId: string; embed?: bo
       z: nextZ(r.objects),
     });
     const obj = { ...base, ...convertType(base, 'player', r.objects) };
+    allowMove('player');
     if (r.addObjects([obj])) setSelectedId(obj.id);
   };
 
@@ -194,6 +223,7 @@ export function RoomPage({ roomId, embed = false }: { roomId: string; embed?: bo
       return;
     }
     const obj = baseObject({ type: 'waymark', label, color, ...WAYMARK_POS[label], z: nextZ(r.objects) });
+    allowMove('waymark');
     r.addObjects([obj]);
   };
 
@@ -243,6 +273,21 @@ export function RoomPage({ roomId, embed = false }: { roomId: string; embed?: bo
       {backend.mode === 'local' && !embed && (
         <div className="demo-banner">デモモード：同じブラウザのタブ間でのみ同期されます（Supabaseを設定すると他のPCと共有できます）</div>
       )}
+      <div className="movebar" role="group" aria-label="動かせるもの">
+        <span className="movebar-label">動かせるもの</span>
+        {MOVE_KINDS.map((k) => (
+          <button
+            key={k.type}
+            className={`movechip ${movable[k.type] ? 'on' : ''}`}
+            aria-pressed={movable[k.type]}
+            title={`${k.title}を${movable[k.type] ? '動かせないようにする' : 'ドラッグで動かせるようにする'}`}
+            onClick={() => setMovable((m) => ({ ...m, [k.type]: !m[k.type] }))}
+          >
+            {movable[k.type] ? '✋' : '🔒'} {k.label}
+          </button>
+        ))}
+        {!embed && readOnly && <span className="muted small">（いまは「閲覧のみ」です。左メニューの「✋ 移動」で動かせます）</span>}
+      </div>
       {r.status === 'offline' && <div className="offline-banner">サーバーとの接続が切れています。自動で再接続を試みています…</div>}
 
       <div className={`workspace ${panelOpen ? '' : 'panel-closed'} ${leftOpen ? '' : 'left-closed'}`}>
@@ -252,14 +297,14 @@ export function RoomPage({ roomId, embed = false }: { roomId: string; embed?: bo
             <span className="pt-label">設定</span>
           </button>
           <div className="panel-body">
-            <section>
+            {!embed && <section>
               <h3>操作モード</h3>
               <div className="segmented">
                 <button className={!readOnly ? 'on' : ''} onClick={() => setReadOnly(false)} title="駒をドラッグして動かせます">✋ 移動</button>
                 <button className={readOnly ? 'on' : ''} onClick={() => setReadOnly(true)} title="誤って駒を動かさないようにロックします">🔒 閲覧のみ</button>
               </div>
               {readOnly && <p className="muted small mode-hint">編集するときは「✋ 移動」に切り替えてください。</p>}
-            </section>
+            </section>}
 
             <section>
               <h3>保存</h3>
@@ -302,6 +347,7 @@ export function RoomPage({ roomId, embed = false }: { roomId: string; embed?: bo
             objects={r.objects}
             selectedId={selectedId}
             readOnly={readOnly}
+            movable={movable}
             remoteDragIds={r.remoteDragIds}
             drawMode={drawTarget ? { color: drawTarget.color, sw: drawTarget.props.sw ?? 0.006, opacity: drawTarget.opacity } : null}
             draftStrokes={draftStrokes}
@@ -366,7 +412,10 @@ export function RoomPage({ roomId, embed = false }: { roomId: string; embed?: bo
                   draftCount={draftStrokes.length}
                   onFinishDrawing={finishDrawing}
                   onUndoStroke={() => drawTarget && setDraft({ id: drawTarget.id, strokes: draftStrokes.slice(0, -1) })}
-                  onChange={(patch) => r.updateObject(selected.id, patch)}
+                  onChange={(patch) => {
+                    if (patch.type) allowMove(patch.type);
+                    r.updateObject(selected.id, patch);
+                  }}
                   onRotate={(deg) => r.updateObject(selected.id, rotatePatch(selected, deg, boardSize(room).H))}
                   onCopy={() => duplicate(selected)}
                   copyDisabled={readOnly}

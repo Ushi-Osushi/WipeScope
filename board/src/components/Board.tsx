@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { BoardObject, Room } from '../lib/types';
+import type { BoardObject, ObjType, Room } from '../lib/types';
 import { clamp01 } from '../lib/util';
 
 export const W = 1000; // 盤面の論理幅（SVG viewBox）。高さは背景画像の縦横比で決まる
@@ -39,6 +39,8 @@ interface Props {
   objects: BoardObject[];
   selectedId: string | null;
   readOnly: boolean;
+  /** 種類ごとに動かせるか。動かせない種類はクリックも素通りする（下にある駒をつかめる） */
+  movable: Record<ObjType, boolean>;
   remoteDragIds: Set<string>;
   /** フリーハンド描画中なら線の色と太さ。null なら通常操作 */
   drawMode: { color: string; sw: number; opacity: number } | null;
@@ -89,7 +91,7 @@ export function Board(p: Props) {
   const startMove = (e: React.PointerEvent, o: BoardObject) => {
     e.stopPropagation();
     p.onSelect(o.id);
-    if (p.readOnly || o.locked || e.button !== 0) return; // ロック中は選択のみ
+    if (p.readOnly || o.locked || !p.movable[o.type] || e.button !== 0) return; // ロック中は選択のみ
     const pos = toBoard(e.clientX, e.clientY);
     drag.current = { kind: 'move', id: o.id, pid: e.pointerId, dx: o.x * W - pos.x, dy: o.y * H - pos.y };
     capture(e);
@@ -98,7 +100,7 @@ export function Board(p: Props) {
 
   const startResize = (e: React.PointerEvent, o: BoardObject, hx: number, hy: number) => {
     e.stopPropagation();
-    if (p.readOnly || o.locked || e.button !== 0) return;
+    if (p.readOnly || o.locked || !p.movable[o.type] || e.button !== 0) return;
     drag.current = {
       kind: 'resize', id: o.id, pid: e.pointerId, hx, hy,
       cx: o.x * W, cy: o.y * H, bw: o.w * o.size * W, bh: o.h * o.size * W, rot: o.rotation, size: o.size,
@@ -110,7 +112,7 @@ export function Board(p: Props) {
 
   const startRotate = (e: React.PointerEvent, o: BoardObject) => {
     e.stopPropagation();
-    if (p.readOnly || o.locked || e.button !== 0) return;
+    if (p.readOnly || o.locked || !p.movable[o.type] || e.button !== 0) return;
     // 扇は根元を中心に回す（根元の位置がずれないように）
     const ap = isFan(o) ? fanApex(o, H) : null;
     drag.current = {
@@ -271,7 +273,7 @@ export function Board(p: Props) {
           <g
             key={o.id}
             className={`piece ${activeId === o.id ? 'dragging' : ''} ${p.remoteDragIds.has(o.id) ? 'remote' : ''} ${o.locked ? 'locked' : ''}`}
-            style={{ transform: `translate(${o.x * W}px, ${o.y * H}px)${rot}` }}
+            style={{ transform: `translate(${o.x * W}px, ${o.y * H}px)${rot}`, pointerEvents: p.movable[o.type] ? undefined : 'none' }}
             opacity={o.opacity}
             onPointerDown={(e) => startMove(e, o)}
             data-id={o.id}
@@ -289,7 +291,7 @@ export function Board(p: Props) {
           o={selected}
           H={H}
           ppu={ppu}
-          readOnly={p.readOnly || selected.locked}
+          readOnly={p.readOnly || selected.locked || !p.movable[selected.type]}
           onResize={(e, hx, hy) => startResize(e, selected, hx, hy)}
           onRotate={(e) => startRotate(e, selected)}
         />
