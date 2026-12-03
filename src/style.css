@@ -197,10 +197,10 @@ body.view-adv [data-fold=verdict], body.view-adv [data-fold=hits], body.view-adv
 .arow .jchip { margin: 0; }
 .aflow { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 6px; font-size: 12px; padding: 2px 0; color: var(--dim); }
 .aflow .bad { color: var(--fail); }
-#posDlg { width: min(640px, calc(100vw - 24px)); background: var(--raise); color: var(--ink); border: 1px solid var(--line-2); padding: 20px 22px; }
-#posDlg::backdrop { background: rgba(0, 0, 0, .55); }
-#posDlg h2 { margin: 0 0 6px; font-size: 17px; }
-#posDlg .note { font-size: 12px; line-height: 1.7; }
+#knDlg, #posDlg { width: min(640px, calc(100vw - 24px)); background: var(--raise); color: var(--ink); border: 1px solid var(--line-2); padding: 20px 22px; }
+#knDlg::backdrop, #posDlg::backdrop { background: rgba(0, 0, 0, .55); }
+#knDlg h2, #posDlg h2 { margin: 0 0 6px; font-size: 17px; }
+#knDlg .note, #posDlg .note { font-size: 12px; line-height: 1.7; }
 .posrow { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 2px 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .posrow .note { grid-column: 2; color: var(--warn); min-height: 0; }
 .posrow .note:empty { display: none; }
@@ -473,3 +473,6 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
   header h1 { font-size: 19px; margin-right: 2px; }
   header .menu { padding: 0 7px; }
 }
+
+#knDlg p, #knDlg li { font-size: 13px; line-height: 1.75; }
+#knDlg ul { padding-left: 1.2em; margin: 8px 0; }

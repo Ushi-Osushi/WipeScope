@@ -211,10 +211,10 @@ body.view-adv [data-fold=verdict], body.view-adv [data-fold=hits], body.view-adv
 .arow .jchip { margin: 0; }
 .aflow { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 6px; font-size: 12px; padding: 2px 0; color: var(--dim); }
 .aflow .bad { color: var(--fail); }
-#posDlg { width: min(640px, calc(100vw - 24px)); background: var(--raise); color: var(--ink); border: 1px solid var(--line-2); padding: 20px 22px; }
-#posDlg::backdrop { background: rgba(0, 0, 0, .55); }
-#posDlg h2 { margin: 0 0 6px; font-size: 17px; }
-#posDlg .note { font-size: 12px; line-height: 1.7; }
+#knDlg, #posDlg { width: min(640px, calc(100vw - 24px)); background: var(--raise); color: var(--ink); border: 1px solid var(--line-2); padding: 20px 22px; }
+#knDlg::backdrop, #posDlg::backdrop { background: rgba(0, 0, 0, .55); }
+#knDlg h2, #posDlg h2 { margin: 0 0 6px; font-size: 17px; }
+#knDlg .note, #posDlg .note { font-size: 12px; line-height: 1.7; }
 .posrow { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 2px 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .posrow .note { grid-column: 2; color: var(--warn); min-height: 0; }
 .posrow .note:empty { display: none; }
@@ -487,6 +487,9 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
   header h1 { font-size: 19px; margin-right: 2px; }
   header .menu { padding: 0 7px; }
 }
+
+#knDlg p, #knDlg li { font-size: 13px; line-height: 1.75; }
+#knDlg ul { padding-left: 1.2em; margin: 8px 0; }
 </style>
 </head>
 <body>
@@ -624,6 +627,7 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
     <span class="seg" id="themeSeg"><button data-v="dark">ダーク</button><button data-v="light">ライト</button><button data-v="auto">端末に合わせる</button></span></div>
   <label class="ck"><input type="checkbox" id="autoplay" checked> ワイプしたら自動で再生する</label>
   <label class="ck"><input type="checkbox" id="anon"> 名前を伏せる（ジョブ名で表示。同じジョブが2人いるときだけ番号を付ける）</label>
+  <label class="ck" id="knShareRow" hidden><input type="checkbox" id="knShare"> ナレッジを自動で提供する（読み込んだ ACT のログから、名前・キャラクターIDを含まないギミックの記録を共有ナレッジに送ります）</label>
 </div>
 <div id="sharePanel" class="pop">
   <h3>固定メンバーと共有</h3>
@@ -1992,6 +1996,12 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
     return [c.x + dx * cs - dy * sn, c.y + dx * sn + dy * cs];
   }
   const DIRECTIONAL = new Set([3, 13, 4, 12, 8, 11]);
+  // enemies are told apart by a short hash of their name (records carry no free text)
+  function nameHash(str) {
+    let x = 0x811c9dc5;
+    for (const ch of String(str || '')) { x ^= ch.codePointAt(0); x = Math.imul(x, 0x01000193) >>> 0; }
+    return x.toString(16).toUpperCase().padStart(8, '0');
+  }
   // where enemy AoEs went off, casts were aimed and adds stood, from 10 s before to 1 s after the moment T
   const LAYOUT_BEFORE = 10000;
   function layoutAt(pull, an, T, shapes) {
@@ -2020,7 +2030,7 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
       if ((e.maxhp || 0) <= 1000 || !pull.pos[id]) continue;
       const sm = sampleAt(pull.pos[id], T);
       if (!sm || Math.abs(sm[0] - T) > 3000 || sm[4] === 0) continue;
-      items.push({ id: 'e' + e.name, rt: 0, pts: [[sm[1], sm[2]]] });
+      items.push({ id: 'e' + nameHash(e.name), rt: 0, pts: [[sm[1], sm[2]]] });
     }
     return items;
   }
@@ -4156,12 +4166,41 @@ var KN = (() => {
     if (state.pulls.includes(p) && p.endReason !== 'live') {
       const samples = ofPull(p);
       if (samples.length) {
-        const rec = { src: samples[0].src, z: samples[0].z, day: samples[0].day, samples };
+        const old = (await tx('readonly', (st) => st.get(samples[0].src))) || null;
+        const rec = { src: samples[0].src, z: samples[0].z, day: samples[0].day, samples, sent: !!(old && old.sent && old.n === samples.length), n: samples.length };
         await tx('readwrite', (st) => st.put(rec, rec.src));
         if (local.list) { local.list = local.list.filter((r) => r.src !== rec.src); local.list.push(rec); }
+        askShare();
+        if (shareOn() && !rec.sent) await upload(rec);
       }
     }
     setTimeout(step, 30);
+  }
+  // ---- automatic contribution to the shared knowledge (with the user's consent, through the share server) ----
+  const shareOn = () => !!API_BASE && (() => { try { return localStorage.getItem('wipescope.knShare') === 'on'; } catch (e) { return false; } })();
+  function askShare() {
+    if (!API_BASE) return;
+    let v = null;
+    try { v = localStorage.getItem('wipescope.knShare'); } catch (e) { return; }
+    if (v || $('#knDlg').open || document.querySelector('dialog[open]')) return;
+    const answer = (on) => { try { localStorage.setItem('wipescope.knShare', on ? 'on' : 'off'); } catch (e) { /* ignore */ } $('#knShare').checked = on; $('#knDlg').close(); if (on) uploadAll(); };
+    $('#knYes').onclick = () => answer(true);
+    $('#knNo').onclick = () => answer(false);
+    $('#knDlg').showModal();
+  }
+  async function upload(rec) {
+    try {
+      const body = await new Response(new Blob([JSON.stringify({ v: WS.KN_V, kind: 'wipescope-knowledge', samples: rec.samples })]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+      const r = await fetch(API_BASE + '/api/knowledge', { method: 'POST', body });
+      if (r.ok || r.status === 400) {   // 400: a record the server refuses; do not try again
+        rec.sent = true;
+        await tx('readwrite', (st) => st.put(rec, rec.src));
+      }
+    } catch (e) { /* offline: tried again next time */ }
+  }
+  async function uploadAll() {
+    if (!shareOn()) return;
+    for (const rec of await loadLocal()) if (!rec.sent) await upload(rec);
   }
   async function loadShared(z) {
     if (shared[z]) return shared[z];
@@ -4179,7 +4218,14 @@ var KN = (() => {
     advKey = ''; renderAdv();
     return shared[z];
   }
+  if (API_BASE) {
+    $('#knShareRow').hidden = false;
+    $('#knShare').checked = shareOn();
+    $('#knShare').onchange = (e) => { try { localStorage.setItem('wipescope.knShare', e.target.checked ? 'on' : 'off'); } catch (er) { /* ignore */ } if (e.target.checked) uploadAll(); };
+    setTimeout(uploadAll, 5000);     // anything left over from last time (offline then)
+  }
   return {
+    shareOn,
     keep,
     dirty(p) { for (const q of state.pulls) if (q.party.slice().sort().join() === p.party.slice().sort().join()) { fresh.delete(q); keep([q]); } },
     // every record for this zone: loaded pulls first, then this browser, then the shared knowledge (one per pull)
@@ -4298,7 +4344,7 @@ function knText(p) {
   const c = KN.counts(p.zoneId);
   const sh = c.sharedState === 'loading' ? '共有ナレッジを読み込み中' : c.sharedState === 'ok' ? `共有ナレッジ ${c.shared} トライ` : '共有ナレッジなし';
   return `比較に使う記録：いま読み込んだログ ${c.loaded} トライ ＋ このブラウザに積み立てた ${c.local} トライ ＋ ${sh}（重複は1つとして数えます）。<br>
-    <span class="note">ログを読み込むたびに、このブラウザに積み立てます（名前・キャラクターIDは含みません）。書き出したファイルをリポジトリの knowledge/ に追加すると、共有ナレッジとして全員の比較に使われます。</span>`;
+    <span class="note">ログを読み込むたびに、このブラウザに積み立てます（名前・キャラクターIDは含みません）。${!API_BASE ? '共有サーバーが未設定のため、共有ナレッジへの自動提供は止まっています。書き出したファイルをリポジトリの knowledge/ に追加すると、全員の比較に使われます。' : KN.shareOn() ? '共有ナレッジへの自動提供：オン（1日1回リポジトリに追加されます。「設定」で変更）' : '共有ナレッジへの自動提供：オフ（「設定」で変更）'}</span>`;
 }
 function advSeek() { if (advCur) { unfollow(); setPlaying(false); seek(advCur.t - 1500); } }
 // on the field, around the moment of the death: the usual spot(s) (dashed rings), the player's real path (solid) and
@@ -5489,6 +5535,17 @@ if (window.__WS_EMBED) {
 window.addEventListener('hashchange', () => location.reload());
 })();
 </script>
+<dialog id="knDlg" aria-labelledby="knTitle">
+  <h2 id="knTitle">ナレッジの提供</h2>
+  <p>読み込んだ ACT のログから作った「ギミックごとの記録」を、共有ナレッジに自動で送りますか？送られた記録は1日1回リポジトリに追加され、アドバイスの「本来いるべき位置」「いつもの動き」で全員の比較に使われます。使う人が増えるほど正確になります。</p>
+  <ul class="note">
+    <li>送るもの：ギミックの配置（敵の範囲・詠唱・雑魚の位置）、ポジション（MT〜D4）ごとの位置・無事／被弾／死亡・頭上マーカー・前後の動き、日付</li>
+    <li>送らないもの：プレイヤー名、キャラクターID、ワールド、チャット、ログそのもの</li>
+    <li>記録にはパーティメンバーの位置と結果も含まれます（名前はポジション名に置き換えます）。気になる場合は提供しないでください</li>
+  </ul>
+  <p class="note">あとから「設定」で変えられます。</p>
+  <div class="posbtns"><span style="flex:1"></span><button id="knNo" type="button">提供しない</button><button id="knYes" type="button" class="pri">提供する</button></div>
+</dialog>
 <dialog id="posDlg" aria-labelledby="posTitle">
   <h2 id="posTitle">ポジション設定</h2>
   <p class="note">MT〜D4 を誰が担当しているかを選びます。ログにいるメンバーだけを選べ、組み合わせは自由です（T3・H3、学者と賢者、キャスター2人など）。このメンバーの組み合わせごとに、このブラウザに保存します。</p>

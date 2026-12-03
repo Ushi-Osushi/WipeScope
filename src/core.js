@@ -1354,6 +1354,12 @@
     return [c.x + dx * cs - dy * sn, c.y + dx * sn + dy * cs];
   }
   const DIRECTIONAL = new Set([3, 13, 4, 12, 8, 11]);
+  // enemies are told apart by a short hash of their name (records carry no free text)
+  function nameHash(str) {
+    let x = 0x811c9dc5;
+    for (const ch of String(str || '')) { x ^= ch.codePointAt(0); x = Math.imul(x, 0x01000193) >>> 0; }
+    return x.toString(16).toUpperCase().padStart(8, '0');
+  }
   // where enemy AoEs went off, casts were aimed and adds stood, from 10 s before to 1 s after the moment T
   const LAYOUT_BEFORE = 10000;
   function layoutAt(pull, an, T, shapes) {
@@ -1382,7 +1388,7 @@
       if ((e.maxhp || 0) <= 1000 || !pull.pos[id]) continue;
       const sm = sampleAt(pull.pos[id], T);
       if (!sm || Math.abs(sm[0] - T) > 3000 || sm[4] === 0) continue;
-      items.push({ id: 'e' + e.name, rt: 0, pts: [[sm[1], sm[2]]] });
+      items.push({ id: 'e' + nameHash(e.name), rt: 0, pts: [[sm[1], sm[2]]] });
     }
     return items;
   }

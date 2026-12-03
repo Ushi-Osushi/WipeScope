@@ -64,7 +64,8 @@ FF14 の ACT（Advanced Combat Tracker）のログから、ワイプ（全滅）
 アドバイスの「本来いるべき位置」「いつもの動き」は、ギミック単位の記録と比べて出します。記録は使うほど増え、増えるほど比べられるギミックが増えて確実になります。
 - 記録の中身：ギミックが発動するたびに1件。そのときの敵の範囲・詠唱・雑魚の配置と、ポジション（MT〜D4）ごとの位置・結果（無事／被弾／死亡）・頭上マーカー・前後12秒の動き。名前・キャラクターID・チャットは含みません
 - 比較に使う記録：いま読み込んだログ、このブラウザに積み立てた記録（ACT のログを読み込むたびに自動で追加。ブラウザの中だけ）、共有ナレッジ（リポジトリの `docs/knowledge/`。全員が使う）
-- 共有ナレッジに加える：アドバイス欄の「このブラウザのナレッジを書き出す」でファイル（.json.gz）を作り、リポジトリの `knowledge/` に追加して `node tools/knowledge.js build` を実行（プルリクエストで受け付け）。ACT のログから直接作るときは `node tools/knowledge.js add Network_xxx.log`
+- 自動の積み立て（共有サーバーがあるとき）：ACT のログを初めて読み込んだときに「ナレッジの提供」を確認し、同意した人の記録を共有サーバーに自動で送ります（「設定」でいつでも変更可）。サーバーは記録を項目ごとに確認して作り直し（名前などの文字は通さない）、同じトライを複数人が送っても1つにします。1日1回（03:17）、GitHub Actions（`.github/workflows/knowledge.yml`）が届いた記録を `knowledge/` に追加し、`docs/knowledge/` を作り直します
+- 手動で加える：アドバイス欄の「このブラウザのナレッジを書き出す」でファイル（.json.gz）を作り、リポジトリの `knowledge/` に追加して `node tools/knowledge.js build` を実行（プルリクエストで受け付け）。ACT のログから直接作るときは `node tools/knowledge.js add Network_xxx.log`
 - ポジションは各記録で MT〜D4 に置き換えて比べるので、別の固定の記録とも比べられます（ポジションの決め方が同じほど正確になります）
 
 ### ポジション（MT・ST・H1・H2・D1〜D4）
@@ -189,6 +190,8 @@ npm run deploy                          # https://wipescope-api.<あなたのサ
 ```
 
 `wrangler.toml` の `ALLOWED_ORIGINS` には、ページを公開する URL（例: `https://ushi-osushi.github.io`）を入れてください。
+
+ナレッジの自動積み立ても同じサーバーで動きます（`schema.sql` に `kn_pulls` などの表が入っています。すでにサーバーがある場合は `npm run db:init` をもう一度実行すると表が追加されます）。`data/config.json` の `apiBase` にサーバーの URL を入れてビルド・公開すると、サイトの提供確認と、毎日のリポジトリへの追加（GitHub Actions）が動き始めます。リポジトリの Settings → Actions → General で「Read and write permissions」を許可してください。
 
 ### 2. ページ（GitHub Pages）
 1. `data/config.json` の `apiBase` に、上で表示された Worker の URL を書く

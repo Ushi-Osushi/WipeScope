@@ -1,0 +1,28 @@
+# Once a day: add the mechanic records the site sent to the share server to knowledge/ and rebuild
+# docs/knowledge/ (the shared knowledge the site loads). Needs data/config.json apiBase (the share server).
+name: knowledge
+on:
+  schedule:
+    - cron: '17 18 * * *'   # 03:17 JST
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: knowledge
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node tools/knowledge.js sync
+      - name: commit
+        run: |
+          if [ -n "$(git status --porcelain knowledge docs/knowledge)" ]; then
+            git config user.name "wipescope-knowledge"
+            git config user.email "wipescope-knowledge@users.noreply.github.com"
+            git add knowledge docs/knowledge
+            git commit -m "ナレッジを追加（共有サーバーに届いた記録）"
+            git push
+          fi
