@@ -34,6 +34,7 @@
       <div class="drop" id="drop">
         <strong>ACT のログファイルをドロップ</strong>
         <div><code>%APPDATA%\Advanced Combat Tracker\FFXIVLogs\Network_*.log</code></div>
+        <div class="sample"><button id="sampleBtn2">サンプルのトライで試す</button> <span class="note">ログが手元にないときは、名前を伏せた1トライ分のサンプルで機能を確認できます</span></div>
         <div class="note">プレイ中にリアルタイムで見るときは、左上の「ログ」→「ACT に接続」を使います。<br>ACT の OverlayPlugin WSServer を「Start」にしておくと、ワイプのたびに自動で表示します。</div>
         <div class="note">ログはこのブラウザの中で解析し、外部には送信しません。<br>
           OverlayPlugin のオーバーレイで開いた場合も、ワイプのたびに解析・再生します。</div>
@@ -117,7 +118,7 @@
   </div>
   <div class="grp">
     <div class="lbl">ファイルを開いて振り返る</div>
-    <div class="row"><button id="openBtn">ログファイルを開く</button></div>
+    <div class="row"><button id="openBtn">ログファイルを開く</button><button id="sampleBtn" class="sample" title="名前を伏せた1トライ分のサンプルログ（絶もう一つの未来・ヒール不足で全滅）を開きます">サンプルで試す</button></div>
     <input id="file" type="file" accept=".log,.txt" hidden>
     <div class="note">Network_*.log をこの画面にドラッグ＆ドロップしても開けます</div>
   </div>
@@ -2629,6 +2630,19 @@ setTab('info');
 
 // ---------- file input ----------
 $('#openBtn').onclick = () => { closePops(); $('#file').click(); };
+// sample: one pull cut from a real log with made-up names (docs/sample.log, made by tools/make_sample.py)
+async function openSample() {
+  closePops();
+  $('#status').textContent = 'サンプルを読み込み中…';
+  try {
+    const r = await fetch('sample.log');
+    if (!r.ok) throw new Error(r.status);
+    await loadFile(new File([await r.blob()], 'サンプル_絶もう一つの未来.log'));
+  } catch (e) { $('#status').textContent = 'サンプルを読み込めませんでした（オンラインで開いてください）'; }
+}
+$('#sampleBtn').onclick = openSample;
+$('#sampleBtn2').onclick = openSample;
+if (location.protocol === 'file:' || window.__WS_EMBED) document.querySelectorAll('.sample, #sampleBtn').forEach((x) => (x.hidden = true));
 $('#file').onchange = (e) => { if (e.target.files[0]) loadFile(e.target.files[0]); };
 const stage = $('#stage');
 ['dragover', 'dragenter'].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); }));

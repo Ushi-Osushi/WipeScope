@@ -139,6 +139,9 @@ main { display: flex; flex-direction: column; min-height: 0; background: var(--s
 .drop.hide { display: none; }
 .drop strong { font-size: 20px; font-weight: 700; color: var(--ink); }
 .drop code { color: var(--dim); }
+.drop .sample { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.drop .sample button { flex: none; }
+.drop .sample .note { font-size: 12px; }
 .drop .note { max-width: 560px; line-height: 1.8; font-size: 12.5px; }
 #progress { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; background: var(--accent); transition: width .1s; }
 

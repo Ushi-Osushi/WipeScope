@@ -107,6 +107,10 @@ ACT への接続とフォルダ監視は PC のみ対応です。
 - ホストがページを開いている間は、「ホストの画面に合わせる」で再生位置をそろえることもできます
 - 保存期間は無期限です（`worker/wrangler.toml` の `RETENTION_DAYS` で日数を指定すると、更新のない共有を自動で削除します）
 
+### サンプルで試す
+ログが手元にないときは、左上の「ログ」→「サンプルで試す」（または最初の画面の「サンプルのトライで試す」）で、1トライ分のサンプルログを開けます。
+実際のログ（絶もう一つの未来、ヒール不足からの全滅）から1トライを切り出し、名前とキャラクター ID を架空のものに置き換えたものです（`docs/sample.log`、`tools/make_sample.py` で作成）。
+
 ### ログファイルを開く
 `Network_*.log` をドラッグ＆ドロップ（または「ログ」→「ログファイルを開く」）。過去のログの振り返りに。
 
@@ -173,6 +177,7 @@ tools/build.py       docs/index.html を生成
 worker/              共有サーバー（Cloudflare Worker）
 test/analyze_log.js  Node でログを判定して結果を表示: node test/analyze_log.js Network_xxx.log
 board/               ギミック共有ボード（React + TypeScript + Vite）。「ボード」タブの中身と、単独のボード（/WipeScope/board/）
+tools/make_sample.py ログから1トライを切り出して名前を伏せ、サンプルログ（docs/sample.log）を作る
 tools/build_board.sh board/ をビルドして docs/board/ に出力（Node.js 18 以上が必要）
 docs/404.html        GitHub Pages で、ボードのルーム URL（/WipeScope/board/r/…）を直接開いたときにボードへ戻す
 ```
