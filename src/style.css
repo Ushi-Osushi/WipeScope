@@ -476,3 +476,22 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
 
 #knDlg p, #knDlg li { font-size: 13px; line-height: 1.75; }
 #knDlg ul { padding-left: 1.2em; margin: 8px 0; }
+
+/* how well the mitigation fitted each enemy attack (軽減・ヒール) */
+.mrhead { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; font-size: 13px; }
+.mrlist { max-height: 34vh; margin-bottom: 4px; }
+.mrrow { display: grid; grid-template-columns: 40px minmax(0, 1fr) 62px 62px; gap: 6px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 12px; cursor: pointer; }
+.mrrow:hover, .mrrow.open { background: var(--hover); }
+.mrrow .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.mrrow .nm small { color: var(--faint); margin-left: 6px; font-size: 10.5px; }
+.mrrow .t:last-child { text-align: right; }
+.mrbadge { text-align: center; font-size: 11px; font-weight: 700; padding: 2px 0; border: 1px solid currentColor; }
+.v-short .mrbadge { color: var(--fail); } .v-tight .mrbadge { color: var(--warn); } .v-ok .mrbadge { color: var(--ok); }
+.v-over .mrbadge { color: var(--cv-zone-line); } .v-invuln .mrbadge { color: var(--faint); }
+.mrdetail { padding: 8px 4px 10px 46px; font-size: 12px; color: var(--dim); display: flex; flex-direction: column; gap: 6px; border-bottom: 1px solid var(--line); background: var(--hover); }
+.mrmits { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.mrmits .mt { color: var(--ink); }
+.mrnote b { color: var(--ink); }
+.mrnote.short { color: var(--fail); } .mrnote.tight { color: var(--warn); } .mrnote.over { color: var(--cv-zone-line); } .mrnote.ok { color: var(--ok); }
+.mrt div { display: grid; grid-template-columns: 22px 64px 1fr; gap: 6px; align-items: center; padding: 1px 0; }
+.mrt .t { text-align: right; }

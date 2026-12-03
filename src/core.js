@@ -1445,6 +1445,128 @@
     return false;
   }
 
+
+  // ---- how well the party's mitigation fitted each enemy attack (軽減・ヒール view) ----
+  // Damage reduction of mitigation statuses, [physical %, magical %] (rough, Dawntrail). Unique damage (dt 3)
+  // takes the smaller of the two. Barriers are read from the HP bar (% of max HP), not from this table.
+  const MIT_PCT = {};
+  const setPct = (names, ph, mg) => names.forEach((n) => (MIT_PCT[n] = [ph, mg === undefined ? ph : mg]));
+  setPct(['野戦治療の陣：効果', '怒濤の計', '運命の輪', 'サンサイン', 'テンパランス：効果', 'ケーラコレ', 'ホーリズム', 'リプライザル', 'ディスマントル',
+    'Sacred Soil', 'Desperate Measures', 'Collective Unconscious', 'Sun Sign', 'Temperance', 'Kerachole', 'Holos', 'Reprisal', 'Dismantled'], 10);
+  setPct(['守りのサンバ', 'トルバドゥール', 'タクティシャン', 'パッセージ・オブ・アームズ：効果', 'Shield Samba', 'Troubadour', 'Tactician', 'Passage of Arms'], 15);
+  setPct(['マジックバリア', 'ダークミッショナリー', 'ハート・オブ・ライト', 'Magick Barrier', 'Dark Missionary', 'Heart of Light'], 0, 10);
+  setPct(['フェイイルミネーション', 'セラフィックイルミネーション', 'Fey Illumination', 'Seraphic Illumination'], 0, 5);
+  setPct(['牽制', 'Feint'], 10, 5); setPct(['アドル', 'Addle'], 5, 10);
+  setPct(['ランパート', 'Rampart'], 20); setPct(['センチネル', 'ヴェンジェンス', 'シャドウウォール', 'ネビュラ', 'Sentinel', 'Vengeance', 'Shadow Wall', 'Nebula'], 30);
+  setPct(['ガーディアン', 'ダムネーション', 'シャドウヴィジル', 'グレートネビュラ', 'Guardian', 'Damnation', 'Shadowed Vigil', 'Great Nebula'], 40);
+  setPct(['ダークマインド', 'Dark Mind'], 10, 20);
+  setPct(['オブレーション', 'カモフラージュ', 'インターベンション', '原初の血気', '原初の猛り', 'タウロコレ', 'Oblation', 'Camouflage', 'Intervention', 'Bloodwhetting', 'Nascent Flash', 'Taurochole'], 10);
+  setPct(['ハート・オブ・ストーン', 'ハート・オブ・コランダム', 'ホーリーシェルトロン', 'ナイトの加護', 'アクアヴェール', 'Heart of Stone', 'Heart of Corundum', 'Holy Sheltron', "Knight's Resolve", 'Aquaveil'], 15);
+  setPct(['インビンシブル', 'ホルムギャング', 'リビングデッド', 'ウォーキングデッド', 'ボーライド', 'Hallowed Ground', 'Holmgang', 'Living Dead', 'Walking Dead', 'Superbolide'], 100);
+  setPct(['シールドウォール', 'Shield Wall'], 20); setPct(['エクストリームガード', 'Stronghold'], 40); setPct(['コラプシブル', 'Last Bastion', 'Land Waker', 'Dark Force', 'Gunmetal Soul'], 80);
+  const mitPct = (name, dt) => { const v = MIT_PCT[name]; if (!v) return null; return dt === 1 ? v[0] : dt === 2 ? v[1] : Math.min(v[0], v[1]); };
+  // HP left after the hit, as a share of max HP: below TIGHT = cut close; a mitigation is more than needed when
+  // everyone would still have had SPARE left without it
+  const TIGHT = 0.1, SPARE = 0.25;
+
+  function mitReport(pull, an, db) {
+    const shapes = (db && db.shapes) || {}, oopsy = (db && db.oopsy) || {};
+    const party = new Set(pull.party);
+    // enemy attacks that landed on the party: same name within 1 s counts as one (split stacks, 8 circles …)
+    const events = [];
+    for (const g of an.groups) {
+      if (isAuto(g.name) || (oopsy[g.id] && /Warn|Fail/.test(oopsy[g.id].cat))) continue;
+      const hits = g.hits.filter((h) => party.has(h.tgt) && h.dmg > 0 && h.mhp);
+      if (!hits.length) continue;
+      const ev = events.find((e) => e.name === g.name && Math.abs(e.t - g.t) <= 1000);
+      if (ev) ev.hits.push(...hits); else events.push({ t: g.t, id: g.id, name: g.name, hits: [...hits] });
+    }
+    const out = [];
+    for (const ev of events) {
+      // one entry per person (the largest hit when several landed)
+      const by = new Map();
+      for (const h of ev.hits) if (!by.has(h.tgt) || by.get(h.tgt).dmg < h.dmg) by.set(h.tgt, h);
+      const hs = [...by.values()];
+      const tanks = hs.every((h) => ROLE[pull.jobs[h.tgt]] === 'tank');
+      const big = hs.some((h) => h.dmg >= h.mhp * 0.1);
+      // party-wide (3+ people) or a tankbuster (only tanks, ≥ 35% of max HP)
+      if (!big || !(hs.length >= 3 || (tanks && hs.some((h) => h.dmg >= h.mhp * 0.35)))) continue;
+      const dt = shapes[ev.id] && shapes[ev.id].dt || 0;
+      const targets = hs.map((h) => {
+        const smp = sampleAt(pull.pos[h.tgt], h.t - 1);
+        const shield = smp && smp[6] ? Math.round(smp[6] / 100 * h.mhp) : 0;
+        const m = mitsAt(pull, h.tgt, h.t);
+        const mits = [...m.player.filter((x) => x.kind !== 'shield'), ...m.boss].map((x) => ({ name: x.name, kind: x.kind || 'self', p: mitPct(x.name, dt) }));
+        const shields = m.player.filter((x) => x.kind === 'shield').map((x) => x.name);
+        let keep = 1;
+        for (const x of mits) if (x.p) keep *= 1 - x.p / 100;
+        const hp = h.hp === null || h.hp === undefined ? h.mhp : h.hp;
+        const died = an.deaths.some((d) => d.id === h.tgt && d.blow && Math.abs(d.blow.t - h.t) <= 300 && d.blow.id === h.id);
+        // the logged damage includes what a barrier absorbed: HP lost = damage − barrier
+        return { id: h.tgt, t: h.t, dmg: h.dmg, hp, mhp: h.mhp, shield, mits, shields, keep, after: hp - Math.max(0, h.dmg - shield), absorbed: h.dmg <= shield, died };
+      });
+      // an enrage or a wipe mechanic (far beyond max HP) is not a question of mitigation
+      if (targets.every((x) => x.dmg >= x.mhp * 3)) continue;
+      const minRate = Math.min(...targets.map((x) => x.after / x.mhp));
+      const invuln = targets.some((x) => x.mits.some((m) => m.p >= 100));
+      const dead = targets.filter((x) => x.died || x.after <= 0);
+      // the same mitigation counted once, with how many of the targets it covered
+      const mitMap = new Map();
+      for (const x of targets) for (const m of x.mits) { const e = mitMap.get(m.name) || { name: m.name, kind: m.kind, p: m.p, n: 0 }; e.n++; mitMap.set(m.name, e); }
+      const mits = [...mitMap.values()].sort((a, b) => b.n - a.n || (b.p || 0) - (a.p || 0));
+      const shieldAvg = Math.round(targets.reduce((sm, x) => sm + x.shield / x.mhp, 0) / targets.length * 100);
+      const mitAvg = Math.round((1 - targets.reduce((sm, x) => sm + x.keep, 0) / targets.length) * 100);
+      let verdict = null, need = null;
+      if (invuln) verdict = 'invuln';
+      else if (dead.length) {
+        verdict = 'short';
+        // for the worst-off person who did not survive: extra mitigation (% of the damage) or barrier needed
+        const w = dead.sort((a, b) => a.after / a.mhp - b.after / b.mhp)[0];
+        need = { id: w.id, pct: Math.ceil((1 - (w.hp + w.shield) / w.dmg) * 1000) / 10, barrier: w.dmg - w.hp - w.shield + 1 };
+      } else if (minRate < TIGHT) verdict = 'tight';
+      out.push({ t: ev.t, id: ev.id, name: ev.name, dt, n: targets.length, tankbuster: tanks && targets.length <= 2, targets, mits, mitAvg, shieldAvg,
+        minRate, dmgMin: Math.min(...targets.map((x) => x.dmg)), dmgMax: Math.max(...targets.map((x) => x.dmg)), verdict, need, spare: [] });
+    }
+    out.sort((a, b) => a.t - b.t);
+    // attacks less than CHAIN apart are judged together: a mitigation taken away raises the damage of every hit
+    // in the chain, and the extra HP lost carries over to the later hits
+    const CHAIN = 4000, chains = [];
+    for (const e of out) {
+      const c = chains[chains.length - 1];
+      if (c && e.t - c[c.length - 1].t <= CHAIN) c.push(e); else chains.push([e]);
+    }
+    for (const c of chains) {
+      const settled = c.some((e) => e.verdict);
+      const cands = new Map();
+      for (const e of c) for (const m of e.mits) if (m.p && m.p < 100 && m.n >= Math.ceil(e.n / 2) && !cands.has(m.name)) cands.set(m.name, m.p);
+      const spare = [];
+      if (!settled) {
+        // taken away from the strongest down, as long as everyone keeps SPARE of max HP after every hit
+        const off = new Set();
+        for (const [name] of [...cands.entries()].sort((a, b) => b[1] - a[1])) {
+          off.add(name);
+          const extra = {};
+          let ok = true;
+          for (const e of c) {
+            for (const x of e.targets) {
+              let mult = 1;
+              for (const y of x.mits) if (off.has(y.name) && y.p) mult *= 1 - y.p / 100;
+              const lostNow = Math.max(0, x.dmg / mult - x.shield), lostWas = Math.max(0, x.dmg - x.shield);
+              const left = x.hp - (extra[x.id] || 0) - lostNow;
+              if (left / x.mhp < SPARE) ok = false;
+              extra[x.id] = (extra[x.id] || 0) + lostNow - lostWas;
+            }
+          }
+          if (ok) spare.push(name); else off.delete(name);
+        }
+      }
+      for (const e of c) {
+        if (!e.verdict) { e.spare = spare.filter((name) => e.mits.some((m) => m.name === name)); e.verdict = e.spare.length ? 'over' : 'ok'; }
+        if (c.length > 1) e.chain = { n: c.length, i: c.indexOf(e) + 1 };
+      }
+    }
+    return out;
+  }
   // ---- mechanic knowledge (ギミック単位) ----
   // One record per resolution of a mechanic: zone, action, nth time it went off in the pull, the layout of enemy
   // AoEs / casts / adds around it, and for each position label (MT…D4) where that player stood, whether they
@@ -1756,7 +1878,7 @@
     return { pct: Math.min(1, covered / usable), usable, covered, n: P.gcds.filter((g) => g.t >= a && g.t < b).length };
   }
 
-  const api = { CHANNEL_FX, supportUses, advise, PARTY_MIT, xform, mechSamples, autoPositions, pullKey, trackAt, KN_V, backfill, GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
+  const api = { CHANNEL_FX, supportUses, advise, mitReport, MIT_PCT, PARTY_MIT, xform, mechSamples, autoPositions, pullKey, trackAt, KN_V, backfill, GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WipeScope = api;
 })(typeof window !== 'undefined' ? window : globalThis);

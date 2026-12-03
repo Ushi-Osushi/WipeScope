@@ -490,6 +490,25 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
 
 #knDlg p, #knDlg li { font-size: 13px; line-height: 1.75; }
 #knDlg ul { padding-left: 1.2em; margin: 8px 0; }
+
+/* how well the mitigation fitted each enemy attack (軽減・ヒール) */
+.mrhead { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; font-size: 13px; }
+.mrlist { max-height: 34vh; margin-bottom: 4px; }
+.mrrow { display: grid; grid-template-columns: 40px minmax(0, 1fr) 62px 62px; gap: 6px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 12px; cursor: pointer; }
+.mrrow:hover, .mrrow.open { background: var(--hover); }
+.mrrow .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.mrrow .nm small { color: var(--faint); margin-left: 6px; font-size: 10.5px; }
+.mrrow .t:last-child { text-align: right; }
+.mrbadge { text-align: center; font-size: 11px; font-weight: 700; padding: 2px 0; border: 1px solid currentColor; }
+.v-short .mrbadge { color: var(--fail); } .v-tight .mrbadge { color: var(--warn); } .v-ok .mrbadge { color: var(--ok); }
+.v-over .mrbadge { color: var(--cv-zone-line); } .v-invuln .mrbadge { color: var(--faint); }
+.mrdetail { padding: 8px 4px 10px 46px; font-size: 12px; color: var(--dim); display: flex; flex-direction: column; gap: 6px; border-bottom: 1px solid var(--line); background: var(--hover); }
+.mrmits { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.mrmits .mt { color: var(--ink); }
+.mrnote b { color: var(--ink); }
+.mrnote.short { color: var(--fail); } .mrnote.tight { color: var(--warn); } .mrnote.over { color: var(--cv-zone-line); } .mrnote.ok { color: var(--ok); }
+.mrt div { display: grid; grid-template-columns: 22px 64px 1fr; gap: 6px; align-items: center; padding: 1px 0; }
+.mrt .t { text-align: right; }
 </style>
 </head>
 <body>
@@ -2087,6 +2106,128 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
     return false;
   }
 
+
+  // ---- how well the party's mitigation fitted each enemy attack (軽減・ヒール view) ----
+  // Damage reduction of mitigation statuses, [physical %, magical %] (rough, Dawntrail). Unique damage (dt 3)
+  // takes the smaller of the two. Barriers are read from the HP bar (% of max HP), not from this table.
+  const MIT_PCT = {};
+  const setPct = (names, ph, mg) => names.forEach((n) => (MIT_PCT[n] = [ph, mg === undefined ? ph : mg]));
+  setPct(['野戦治療の陣：効果', '怒濤の計', '運命の輪', 'サンサイン', 'テンパランス：効果', 'ケーラコレ', 'ホーリズム', 'リプライザル', 'ディスマントル',
+    'Sacred Soil', 'Desperate Measures', 'Collective Unconscious', 'Sun Sign', 'Temperance', 'Kerachole', 'Holos', 'Reprisal', 'Dismantled'], 10);
+  setPct(['守りのサンバ', 'トルバドゥール', 'タクティシャン', 'パッセージ・オブ・アームズ：効果', 'Shield Samba', 'Troubadour', 'Tactician', 'Passage of Arms'], 15);
+  setPct(['マジックバリア', 'ダークミッショナリー', 'ハート・オブ・ライト', 'Magick Barrier', 'Dark Missionary', 'Heart of Light'], 0, 10);
+  setPct(['フェイイルミネーション', 'セラフィックイルミネーション', 'Fey Illumination', 'Seraphic Illumination'], 0, 5);
+  setPct(['牽制', 'Feint'], 10, 5); setPct(['アドル', 'Addle'], 5, 10);
+  setPct(['ランパート', 'Rampart'], 20); setPct(['センチネル', 'ヴェンジェンス', 'シャドウウォール', 'ネビュラ', 'Sentinel', 'Vengeance', 'Shadow Wall', 'Nebula'], 30);
+  setPct(['ガーディアン', 'ダムネーション', 'シャドウヴィジル', 'グレートネビュラ', 'Guardian', 'Damnation', 'Shadowed Vigil', 'Great Nebula'], 40);
+  setPct(['ダークマインド', 'Dark Mind'], 10, 20);
+  setPct(['オブレーション', 'カモフラージュ', 'インターベンション', '原初の血気', '原初の猛り', 'タウロコレ', 'Oblation', 'Camouflage', 'Intervention', 'Bloodwhetting', 'Nascent Flash', 'Taurochole'], 10);
+  setPct(['ハート・オブ・ストーン', 'ハート・オブ・コランダム', 'ホーリーシェルトロン', 'ナイトの加護', 'アクアヴェール', 'Heart of Stone', 'Heart of Corundum', 'Holy Sheltron', "Knight's Resolve", 'Aquaveil'], 15);
+  setPct(['インビンシブル', 'ホルムギャング', 'リビングデッド', 'ウォーキングデッド', 'ボーライド', 'Hallowed Ground', 'Holmgang', 'Living Dead', 'Walking Dead', 'Superbolide'], 100);
+  setPct(['シールドウォール', 'Shield Wall'], 20); setPct(['エクストリームガード', 'Stronghold'], 40); setPct(['コラプシブル', 'Last Bastion', 'Land Waker', 'Dark Force', 'Gunmetal Soul'], 80);
+  const mitPct = (name, dt) => { const v = MIT_PCT[name]; if (!v) return null; return dt === 1 ? v[0] : dt === 2 ? v[1] : Math.min(v[0], v[1]); };
+  // HP left after the hit, as a share of max HP: below TIGHT = cut close; a mitigation is more than needed when
+  // everyone would still have had SPARE left without it
+  const TIGHT = 0.1, SPARE = 0.25;
+
+  function mitReport(pull, an, db) {
+    const shapes = (db && db.shapes) || {}, oopsy = (db && db.oopsy) || {};
+    const party = new Set(pull.party);
+    // enemy attacks that landed on the party: same name within 1 s counts as one (split stacks, 8 circles …)
+    const events = [];
+    for (const g of an.groups) {
+      if (isAuto(g.name) || (oopsy[g.id] && /Warn|Fail/.test(oopsy[g.id].cat))) continue;
+      const hits = g.hits.filter((h) => party.has(h.tgt) && h.dmg > 0 && h.mhp);
+      if (!hits.length) continue;
+      const ev = events.find((e) => e.name === g.name && Math.abs(e.t - g.t) <= 1000);
+      if (ev) ev.hits.push(...hits); else events.push({ t: g.t, id: g.id, name: g.name, hits: [...hits] });
+    }
+    const out = [];
+    for (const ev of events) {
+      // one entry per person (the largest hit when several landed)
+      const by = new Map();
+      for (const h of ev.hits) if (!by.has(h.tgt) || by.get(h.tgt).dmg < h.dmg) by.set(h.tgt, h);
+      const hs = [...by.values()];
+      const tanks = hs.every((h) => ROLE[pull.jobs[h.tgt]] === 'tank');
+      const big = hs.some((h) => h.dmg >= h.mhp * 0.1);
+      // party-wide (3+ people) or a tankbuster (only tanks, ≥ 35% of max HP)
+      if (!big || !(hs.length >= 3 || (tanks && hs.some((h) => h.dmg >= h.mhp * 0.35)))) continue;
+      const dt = shapes[ev.id] && shapes[ev.id].dt || 0;
+      const targets = hs.map((h) => {
+        const smp = sampleAt(pull.pos[h.tgt], h.t - 1);
+        const shield = smp && smp[6] ? Math.round(smp[6] / 100 * h.mhp) : 0;
+        const m = mitsAt(pull, h.tgt, h.t);
+        const mits = [...m.player.filter((x) => x.kind !== 'shield'), ...m.boss].map((x) => ({ name: x.name, kind: x.kind || 'self', p: mitPct(x.name, dt) }));
+        const shields = m.player.filter((x) => x.kind === 'shield').map((x) => x.name);
+        let keep = 1;
+        for (const x of mits) if (x.p) keep *= 1 - x.p / 100;
+        const hp = h.hp === null || h.hp === undefined ? h.mhp : h.hp;
+        const died = an.deaths.some((d) => d.id === h.tgt && d.blow && Math.abs(d.blow.t - h.t) <= 300 && d.blow.id === h.id);
+        // the logged damage includes what a barrier absorbed: HP lost = damage − barrier
+        return { id: h.tgt, t: h.t, dmg: h.dmg, hp, mhp: h.mhp, shield, mits, shields, keep, after: hp - Math.max(0, h.dmg - shield), absorbed: h.dmg <= shield, died };
+      });
+      // an enrage or a wipe mechanic (far beyond max HP) is not a question of mitigation
+      if (targets.every((x) => x.dmg >= x.mhp * 3)) continue;
+      const minRate = Math.min(...targets.map((x) => x.after / x.mhp));
+      const invuln = targets.some((x) => x.mits.some((m) => m.p >= 100));
+      const dead = targets.filter((x) => x.died || x.after <= 0);
+      // the same mitigation counted once, with how many of the targets it covered
+      const mitMap = new Map();
+      for (const x of targets) for (const m of x.mits) { const e = mitMap.get(m.name) || { name: m.name, kind: m.kind, p: m.p, n: 0 }; e.n++; mitMap.set(m.name, e); }
+      const mits = [...mitMap.values()].sort((a, b) => b.n - a.n || (b.p || 0) - (a.p || 0));
+      const shieldAvg = Math.round(targets.reduce((sm, x) => sm + x.shield / x.mhp, 0) / targets.length * 100);
+      const mitAvg = Math.round((1 - targets.reduce((sm, x) => sm + x.keep, 0) / targets.length) * 100);
+      let verdict = null, need = null;
+      if (invuln) verdict = 'invuln';
+      else if (dead.length) {
+        verdict = 'short';
+        // for the worst-off person who did not survive: extra mitigation (% of the damage) or barrier needed
+        const w = dead.sort((a, b) => a.after / a.mhp - b.after / b.mhp)[0];
+        need = { id: w.id, pct: Math.ceil((1 - (w.hp + w.shield) / w.dmg) * 1000) / 10, barrier: w.dmg - w.hp - w.shield + 1 };
+      } else if (minRate < TIGHT) verdict = 'tight';
+      out.push({ t: ev.t, id: ev.id, name: ev.name, dt, n: targets.length, tankbuster: tanks && targets.length <= 2, targets, mits, mitAvg, shieldAvg,
+        minRate, dmgMin: Math.min(...targets.map((x) => x.dmg)), dmgMax: Math.max(...targets.map((x) => x.dmg)), verdict, need, spare: [] });
+    }
+    out.sort((a, b) => a.t - b.t);
+    // attacks less than CHAIN apart are judged together: a mitigation taken away raises the damage of every hit
+    // in the chain, and the extra HP lost carries over to the later hits
+    const CHAIN = 4000, chains = [];
+    for (const e of out) {
+      const c = chains[chains.length - 1];
+      if (c && e.t - c[c.length - 1].t <= CHAIN) c.push(e); else chains.push([e]);
+    }
+    for (const c of chains) {
+      const settled = c.some((e) => e.verdict);
+      const cands = new Map();
+      for (const e of c) for (const m of e.mits) if (m.p && m.p < 100 && m.n >= Math.ceil(e.n / 2) && !cands.has(m.name)) cands.set(m.name, m.p);
+      const spare = [];
+      if (!settled) {
+        // taken away from the strongest down, as long as everyone keeps SPARE of max HP after every hit
+        const off = new Set();
+        for (const [name] of [...cands.entries()].sort((a, b) => b[1] - a[1])) {
+          off.add(name);
+          const extra = {};
+          let ok = true;
+          for (const e of c) {
+            for (const x of e.targets) {
+              let mult = 1;
+              for (const y of x.mits) if (off.has(y.name) && y.p) mult *= 1 - y.p / 100;
+              const lostNow = Math.max(0, x.dmg / mult - x.shield), lostWas = Math.max(0, x.dmg - x.shield);
+              const left = x.hp - (extra[x.id] || 0) - lostNow;
+              if (left / x.mhp < SPARE) ok = false;
+              extra[x.id] = (extra[x.id] || 0) + lostNow - lostWas;
+            }
+          }
+          if (ok) spare.push(name); else off.delete(name);
+        }
+      }
+      for (const e of c) {
+        if (!e.verdict) { e.spare = spare.filter((name) => e.mits.some((m) => m.name === name)); e.verdict = e.spare.length ? 'over' : 'ok'; }
+        if (c.length > 1) e.chain = { n: c.length, i: c.indexOf(e) + 1 };
+      }
+    }
+    return out;
+  }
   // ---- mechanic knowledge (ギミック単位) ----
   // One record per resolution of a mechanic: zone, action, nth time it went off in the pull, the layout of enemy
   // AoEs / casts / adds around it, and for each position label (MT…D4) where that player stood, whether they
@@ -2398,7 +2539,7 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
     return { pct: Math.min(1, covered / usable), usable, covered, n: P.gcds.filter((g) => g.t >= a && g.t < b).length };
   }
 
-  const api = { CHANNEL_FX, supportUses, advise, PARTY_MIT, xform, mechSamples, autoPositions, pullKey, trackAt, KN_V, backfill, GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
+  const api = { CHANNEL_FX, supportUses, advise, mitReport, MIT_PCT, PARTY_MIT, xform, mechSamples, autoPositions, pullKey, trackAt, KN_V, backfill, GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WipeScope = api;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -2557,8 +2698,9 @@ function analyzeAll() {
 fetch('shapes.json').then((r) => (r.ok ? r.json() : {})).then((all) => {
   let added = 0;
   for (const [k, v] of Object.entries(all)) {
-    if (DB.shapes[k]) continue;
-    DB.shapes[k] = { ct: v[0], r: v[1], w: v[2], fan: v[3] || null };
+    // the built-in shapes keep their own geometry but take the damage type (physical / magical) from game data
+    if (DB.shapes[k]) { if (DB.shapes[k].dt === undefined) DB.shapes[k].dt = v[4] || 0; continue; }
+    DB.shapes[k] = { ct: v[0], r: v[1], w: v[2], fan: v[3] || null, dt: v[4] || 0 };
     added++;
   }
   if (added && state.pulls.length) { const sel = state.sel; analyzeAll(); if (sel >= 0) selectPull(sel, false); }
@@ -3550,7 +3692,7 @@ function selectPull(i, autoplay) {
   if (a.root && a.root.death) { state.selDeath = a.root.death; renderRecap(); }
   drawTimeline();
   if (state.view === 'board') boardSync(false);
-  advDeath = null; advKey = ''; updatePosBtn();
+  advDeath = null; advKey = ''; mrSel = null; updatePosBtn();
   if (state.view === 'adv') { renderAdv(); advSeek(); }
 }
 
@@ -4007,14 +4149,61 @@ function drawSupFloaters(p, t) {
   }
   ctx.globalAlpha = 1;
 }
-let supKey = '', supLastT = -1e9;
+let supKey = '', supLastT = -1e9, mrSel = null;
+// how well the mitigation fitted each enemy attack (WS.mitReport), per pull; rebuilt when the shapes (damage types) arrive
+const mrCache = new WeakMap();
+function mitRepOf(p) {
+  const a = state.analyses[state.pulls.indexOf(p)];
+  if (!a) return [];
+  const stamp = Object.keys(DB.shapes).length + '|' + namesState, c = mrCache.get(p);
+  if (c && c.stamp === stamp) return c.list;
+  const list = WS.mitReport(p, a, DB);
+  mrCache.set(p, { stamp, list });
+  return list;
+}
+const MR_TXT = { short: '不足', tight: 'ギリギリ', ok: '適正', over: '過剰', invuln: '無敵' };
+const DT_TXT = { 1: '物理', 2: '魔法', 3: '特殊' };
+function mitReportHtml(p) {
+  const list = mitRepOf(p);
+  if (!list.length) return '';
+  const cnt = (v) => list.filter((e) => e.verdict === v).length;
+  const N = (v) => Math.round(v).toLocaleString();
+  const pctTxt = (m) => (m.p === null ? '' : m.p >= 100 ? '（無敵）' : m.p === 0 ? '（この攻撃には効かない）' : `−${m.p}%`);
+  const rows = list.map((e, i) => {
+    const open = mrSel === i;
+    let detail = '';
+    if (open) {
+      const who = (id) => esc(posName(p, id));
+      const lines = [];
+      if (e.chain) lines.push(`<div class="note">${e.chain.n} 回の連続攻撃の ${e.chain.i} 回目（まとめて判定）</div>`);
+      lines.push(`<div>軽減 平均 −${e.mitAvg}%${e.shieldAvg ? `・バリア 平均 最大HPの ${e.shieldAvg}%` : ''}</div>`);
+      if (e.mits.length) lines.push(`<div class="mrmits">${e.mits.map((m) => `<span class="mt k-${m.kind === 'boss' ? 'boss' : 'mit'}">${esc(m.name)} ${pctTxt(m)}${e.n > 1 ? ` ×${m.n}` : ''}</span>`).join('')}</div>`);
+      if (e.verdict === 'short' && e.need) lines.push(`<div class="mrnote short">${who(e.need.id)}：あと <b>${e.need.pct}%</b> の軽減、または <b>${N(e.need.barrier)}</b> のバリアで耐えられました。</div>`);
+      if (e.verdict === 'tight') { const w = e.targets.slice().sort((a, b) => a.after / a.mhp - b.after / b.mhp)[0]; lines.push(`<div class="mrnote tight">${who(w.id)} の残りHPが ${Math.max(0, Math.round(w.after / w.mhp * 100))}%。もう1つ軽減があると安心です。</div>`); }
+      if (e.verdict === 'over') lines.push(`<div class="mrnote over"><b>${e.spare.map(esc).join('・')}</b> がなくても、全員 HP 25% 以上残りました（ほかの攻撃に回せた軽減）。</div>`);
+      if (e.verdict === 'ok') lines.push(`<div class="mrnote ok">どの軽減を外しても、誰かの残りHPが 25% を切ります。ちょうど良い量です。</div>`);
+      if (e.verdict === 'invuln') lines.push(`<div class="mrnote">無敵で受けています。</div>`);
+      lines.push(`<div class="mrt">${e.targets.slice().sort((a, b) => a.after / a.mhp - b.after / b.mhp).map((x) => {
+        const j = p.jobs[x.id] || '?';
+        return `<div><i class="jchip" style="background:${COLORS[roleOf(j)]}">${esc(jobKana(j))}</i><span class="t">${N(x.dmg)}</span><span class="t">${Math.round(x.hp / x.mhp * 100)}%${x.shield ? `＋${Math.round(x.shield / x.mhp * 100)}%` : ''} → ${x.died ? '死亡' : Math.max(0, Math.round(x.after / x.mhp * 100)) + '%'}</span></div>`;
+      }).join('')}</div><div class="note">被ダメージ、被弾前HP（＋バリア）→ 被弾後HP（最大HPに対する割合）</div>`);
+      detail = `<div class="mrdetail">${lines.join('')}</div>`;
+    }
+    return `<div class="mrrow v-${e.verdict}${open ? ' open' : ''}" data-i="${i}" data-t="${e.t}"><span class="t">${fmt(e.t)}</span>
+      <span class="nm">${esc(e.name)}<small>${e.tankbuster ? 'タンク強攻撃' : e.n + '人'}${DT_TXT[e.dt] ? '・' + DT_TXT[e.dt] : ''}</small></span>
+      <span class="mrbadge">${MR_TXT[e.verdict]}</span><span class="t">${e.verdict === 'short' ? '死亡あり' : e.verdict === 'invuln' ? '' : `残 ${Math.max(0, Math.round(e.minRate * 100))}%`}</span></div>${detail}`;
+  }).join('');
+  return `<div class="mrhead"><b>敵の攻撃と軽減</b><span class="note">不足 ${cnt('short')}・ギリギリ ${cnt('tight')}・適正 ${cnt('ok')}・過剰 ${cnt('over')}</span></div>
+    <div class="scrollbox mrlist" id="mrList">${rows}</div>
+    <div class="note rnote">全体攻撃とタンク強攻撃ごとに、かかっていた軽減とバリアで残ったHP（いちばん少ない人）を判定します。「過剰」は、その軽減がなくても全員 HP 25% 以上残ったもの、「ギリギリ」は 10% 未満。4秒以内の連続攻撃はまとめて判定します。軽減の％は目安です。行をクリックすると詳細と、その時点へ移動します。</div>`;
+}
 function renderSup() {
   const el = $('#sup');
   if (state.view !== 'sup') return;
   const p = state.pulls[state.sel];
   if (!p) return;
   const list = supOf(p);
-  const key = state.sel + '|' + state.anon + '|' + namesState + '|' + state.selPlayer + '|' + list.length;
+  const key = state.sel + '|' + state.anon + '|' + namesState + '|' + state.selPlayer + '|' + list.length + '|' + mrSel + '|' + Object.keys(DB.shapes).length;
   if (key !== supKey) {
     supKey = key; supLastT = -1e9;
     if (!list.length) { el.innerHTML = '<div class="note">このトライには軽減・ヒールの記録がありません（FF Logs から読み込んだトライや、以前の共有データ）。</div>'; return; }
@@ -4034,13 +4223,18 @@ function renderSup() {
         <span class="nm"><span class="mt k-${u.kind}">${esc(u.name)}</span>${u.pet ? '<span class="tag">ペット</span>' : ''}${u.atk ? '<span class="tag">攻撃と同時</span>' : ''}</span>
         <span class="t">${u.heal ? '+' + fmtN(u.heal) : u.n > 1 ? u.n + '人' : ''}</span></div>`;
     }).join('');
-    el.innerHTML = `<div class="shead"><span></span><span>軽減</span><span title="リプライザル・牽制など">敵デバフ</span><span>ヒール</span><span>回復量</span></div>${rows}
+    el.innerHTML = `${mitReportHtml(p)}<div class="shead"><span></span><span>軽減</span><span title="リプライザル・牽制など">敵デバフ</span><span>ヒール</span><span>回復量</span></div>${rows}
       <div class="legend slegend"><span class="mt k-mit">軽減・バリア</span><span class="mt k-boss">敵へのデバフ</span><span class="mt k-heal">ヒール</span>
         <label class="ck" title="再生に合わせてリストを自動でスクロールします"><input type="checkbox" id="supFollow"${supFollow ? ' checked' : ''}> 再生に追従</label></div>
       <div class="scrollbox slist" id="supList">${items}</div>
       <div class="note rnote">回数は使った回数（範囲の回復も1回）、回復量はオーバーヒールを含みます。攻撃と同時に回復する技（暗黒騎士のアビサルドレインなど）もヒールに含めます。メンバーの行をクリックすると、その人だけを表示します。</div>`;
     el.querySelectorAll('.srow').forEach((d) => (d.onclick = () => { state.selPlayer = state.selPlayer === d.dataset.id ? null : d.dataset.id; supKey = ''; renderSup(); draw(); }));
     el.querySelectorAll('.sitem').forEach((d) => (d.onclick = () => { unfollow(); seek(+d.dataset.t); }));
+    el.querySelectorAll('.mrrow').forEach((d) => (d.onclick = () => {
+      const i = +d.dataset.i, keep = $('#mrList').scrollTop;
+      mrSel = mrSel === i ? null : i; supKey = ''; unfollow(); seek(Math.max(0, +d.dataset.t - 1500)); renderSup();
+      $('#mrList').scrollTop = keep;
+    }));
     $('#supFollow').onchange = (e) => { supFollow = e.target.checked; };
   }
   if (Math.abs(state.t - supLastT) > 300) {

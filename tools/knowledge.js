@@ -20,8 +20,8 @@ function loadDb() {
   const db = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'fru.json'), 'utf8'));
   const raw = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'shapes.json'), 'utf8'));
   const shapes = {};
-  for (const [k, v] of Object.entries(raw)) shapes[k] = { ct: v[0], r: v[1], w: v[2], fan: v[3] || null };
-  Object.assign(shapes, db.shapes || {});
+  for (const [k, v] of Object.entries(raw)) shapes[k] = { ct: v[0], r: v[1], w: v[2], fan: v[3] || null, dt: v[4] || 0 };
+  for (const [k, v] of Object.entries(db.shapes || {})) shapes[k] = Object.assign({ dt: shapes[k] ? shapes[k].dt : 0 }, v);
   WS.configure({ mitIds: JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'mit_ids.json'), 'utf8')) });
   return { db, shapes };
 }

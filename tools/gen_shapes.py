@@ -29,7 +29,10 @@ def main(action_csv, omen_csv):
         if r[ix['IsPlayerAction']] == 'True' or int(r[ix['ClassJob']] or -1) != -1:
             continue                                  # player skills are not drawn
         m = re.search(r'fan(\d{2,3})', omen.get(r[ix['Omen']], ''))
-        out['%X' % int(r[0])] = [ct, rng, int(r[ix['XAxisModifier']] or 0), int(m.group(1)) if m else 0]
+        # damage type, for how much a mitigation applies: 1 physical, 2 magical, 3 unique (darkness etc.), 0 unknown
+        at = r[ix['AttackType']]
+        dt = 1 if at in ('1', '2', '3', '4') else 2 if at == '5' else 3 if at in ('6', '7') else 0
+        out['%X' % int(r[0])] = [ct, rng, int(r[ix['XAxisModifier']] or 0), int(m.group(1)) if m else 0, dt]
     dst = Path(__file__).resolve().parent.parent / 'data' / 'shapes.json'
     dst.write_text(json.dumps(out, separators=(',', ':')), encoding='utf-8')
     print(dst, len(out), 'actions', dst.stat().st_size, 'bytes')
