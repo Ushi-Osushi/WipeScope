@@ -295,6 +295,8 @@ function ensureNames() {
     const sel = state.sel; analyzeAll(); if (sel >= 0) selectPull(sel, false);
   }).catch(() => { namesState = 'failed'; });
 }
+// pulls whose knowledge records were already queued (kept outside the pull so shares never carry it)
+var KN_KEPT = new WeakSet();
 function analyzeAll() {
   setTimeout(updateViewTabs, 0);
   for (const p of state.pulls) { WS.backfill(p); if (namesState === 'none' && WS.needsNames(p)) ensureNames(); WS.localize(p); }
@@ -305,6 +307,8 @@ function analyzeAll() {
   state.stats = state.fixedStats || WS.buildStats(state.pulls);
   state.analyses = state.pulls.map((p) => WS.analyze(p, DB, state.stats));
   renderPullList();
+  // the host's own logs build up this browser's mechanic knowledge (viewers of a share have no action records)
+  if (KN && !window.__WS_EMBED) KN.keep(state.pulls.filter((p) => !KN_KEPT.has(p) && KN_KEPT.add(p)));
 }
 
 // AoE shapes for every enemy action in the game (data/shapes.json, generated from game data by tools/gen_shapes.py).
@@ -1816,31 +1820,10 @@ let supFollow = true;
 // 3 healers (H3), two barrier healers or two casters all work; only members in the log can be picked.
 const POS_LIST = ['MT', 'ST', 'T3', 'H1', 'H2', 'H3', 'D1', 'D2', 'D3', 'D4'];
 const POS_KIND = { MT: 'tank', ST: 'tank', T3: 'tank', H1: 'healer', H2: 'healer', H3: 'healer', D1: 'dps', D2: 'dps', D3: 'dps', D4: 'dps' };
-const MELEE = new Set(['MNK', 'DRG', 'NIN', 'SAM', 'RPR', 'VPR']), RANGED = new Set(['BRD', 'MCH', 'DNC']);
 let posVersion = 0;
 const posKey = (p) => 'wipescope.positions.' + p.party.slice().sort().join('-');
-function autoPositions(p, a) {
-  const out = {};
-  // MT: the tank the enemies' auto-attacks hit most
-  const aa = {};
-  for (const g of (a && a.groups) || []) if (WS.isAuto(g.name)) for (const h of g.hits) aa[h.tgt] = (aa[h.tgt] || 0) + 1;
-  const tanks = p.party.filter((id) => roleOf(p.jobs[id]) === 'tank').sort((x, y) => (aa[y] || 0) - (aa[x] || 0));
-  tanks.forEach((id, i) => { if (i < 3) out[id] = ['MT', 'ST', 'T3'][i]; });
-  // H1: pure healers first (WHM, AST), then SCH, then SGE
-  const hr = { WHM: 0, AST: 1, SCH: 2, SGE: 3 };
-  const heals = p.party.filter((id) => roleOf(p.jobs[id]) === 'healer').sort((x, y) => (hr[p.jobs[x]] ?? 9) - (hr[p.jobs[y]] ?? 9));
-  heals.forEach((id, i) => { if (i < 3) out[id] = ['H1', 'H2', 'H3'][i]; });
-  // D1・D2 melee, D3 physical ranged, D4 caster; the rest fill the free D slots in order
-  const dps = p.party.filter((id) => roleOf(p.jobs[id]) === 'dps');
-  const free = new Set(['D1', 'D2', 'D3', 'D4']), left = [];
-  for (const id of dps) {
-    const j = p.jobs[id], want = MELEE.has(j) ? ['D1', 'D2'] : RANGED.has(j) ? ['D3'] : ['D4'];
-    const s = want.find((x) => free.has(x));
-    if (s) { out[id] = s; free.delete(s); } else left.push(id);
-  }
-  for (const id of left) { const s = [...free][0]; if (s) { out[id] = s; free.delete(s); } }
-  return out;
-}
+const autoPositions = (p, a) => WS.autoPositions(p, a);
+
 function positionsOf(p) {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(posKey(p)) || 'null'); } catch (e) { /* ignore */ }
@@ -1886,7 +1869,7 @@ function openPositions() {
     const map = {};
     for (const r of rows) if (r.id && r.lab) map[r.id] = r.lab;
     try { localStorage.setItem(posKey(p), JSON.stringify(map)); } catch (e) { /* ignore */ }
-    posVersion++; dlg.close(); advKey = ''; renderAdv(); updatePosBtn();
+    posVersion++; dlg.close(); KN.dirty(p); advKey = ''; renderAdv(); updatePosBtn();
   };
   $('#posClose').onclick = () => dlg.close();
   render();
@@ -1901,6 +1884,109 @@ function updatePosBtn() {
   b.title = 'ポジション：' + order.map((id) => `${cur[id]} ${jobName(p, id)}`).join(' ／ ');
 }
 $('#posBtn').onclick = openPositions;
+
+// ---------- mechanic knowledge (ギミック単位), pooled for the advice ----------
+// Records per mechanic resolution (WS.mechSamples: layout, and per position label the position, outcome, markers,
+// path; no names or IDs) from three places: the pulls loaded now, the pulls this browser has loaded before
+// (kept in IndexedDB, grows as you use it) and the shared knowledge in the repository (docs/knowledge/, built
+// from contributed records by tools/knowledge.js). More logs, more matching layouts, better advice.
+var KN = (() => {
+  const open = () => new Promise((res, rej) => { const r = indexedDB.open('wipescope-kn', 1); r.onupgradeneeded = () => r.result.createObjectStore('pull'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  const tx = async (mode, fn) => { try { const db = await open(); return await new Promise((res) => { const t = db.transaction('pull', mode); const out = fn(t.objectStore('pull')); t.oncomplete = () => res(out && out.result); t.onerror = () => res(null); }); } catch (e) { return null; } };
+  const local = { list: null };      // records kept in this browser: [{ src, z, day, samples }]
+  const shared = {};                 // zone -> records | 'loading' | 'none'
+  let index = null;
+  const fresh = new Map();           // pull -> { stamp, samples }
+  const stamp = (p) => posVersion + '|' + Object.keys(DB.shapes).length;
+  function ofPull(p) {
+    const i = state.pulls.indexOf(p), a = state.analyses[i];
+    if (!a || !(p.pacts && p.pacts.length)) return [];
+    const c = fresh.get(p);
+    if (c && c.stamp === stamp(p)) return c.samples;
+    const samples = WS.mechSamples(p, a, positionsOf(p), DB.shapes);
+    fresh.set(p, { stamp: stamp(p), samples });
+    return samples;
+  }
+  async function loadLocal() {
+    if (local.list) return local.list;
+    local.list = (await tx('readonly', (st) => st.getAll())) || [];
+    return local.list;
+  }
+  // keep the loaded pulls' records in this browser (in the background, one pull at a time)
+  let queue = [], busy = false;
+  function keep(pulls) {
+    queue.push(...pulls.filter((p) => p.pacts && p.pacts.length));
+    if (!busy) step();
+  }
+  async function step() {
+    busy = true;
+    const p = queue.shift();
+    if (!p) { busy = false; return; }
+    if (state.pulls.includes(p) && p.endReason !== 'live') {
+      const samples = ofPull(p);
+      if (samples.length) {
+        const rec = { src: samples[0].src, z: samples[0].z, day: samples[0].day, samples };
+        await tx('readwrite', (st) => st.put(rec, rec.src));
+        if (local.list) { local.list = local.list.filter((r) => r.src !== rec.src); local.list.push(rec); }
+      }
+    }
+    setTimeout(step, 30);
+  }
+  async function loadShared(z) {
+    if (shared[z]) return shared[z];
+    shared[z] = 'loading';
+    try {
+      if (!index) index = await (await fetch('knowledge/index.json', { cache: 'no-cache' })).json();
+      const ent = index.zones && index.zones[z];
+      if (!ent) { shared[z] = 'none'; return 'none'; }
+      const r = await fetch('knowledge/' + ent.file);
+      let blob = await r.blob();
+      const head = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+      if (head[0] === 0x1f && head[1] === 0x8b) blob = await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).blob();
+      shared[z] = JSON.parse(await blob.text());
+    } catch (e) { shared[z] = 'none'; }
+    advKey = ''; renderAdv();
+    return shared[z];
+  }
+  return {
+    keep,
+    dirty(p) { for (const q of state.pulls) if (q.party.slice().sort().join() === p.party.slice().sort().join()) { fresh.delete(q); keep([q]); } },
+    // every record for this zone: loaded pulls first, then this browser, then the shared knowledge (one per pull)
+    samplesFor(p) {
+      const z = p.zoneId, out = [], srcs = new Set();
+      const addAll = (list, from) => {
+        const by = new Set();
+        for (const s of list) if (s.z === z && !srcs.has(s.src)) { out.push(from ? Object.assign({ from }, s) : s); by.add(s.src); }
+        by.forEach((x) => srcs.add(x));
+      };
+      for (const q of state.pulls) if (q.zoneId === z) addAll(ofPull(q), 'loaded');
+      if (!local.list) loadLocal().then(() => { advKey = ''; renderAdv(); });
+      else addAll(local.list.filter((r) => r.z === z).flatMap((r) => r.samples), 'local');
+      if (shared[z] === undefined) loadShared(z);
+      else if (Array.isArray(shared[z])) addAll(shared[z], 'shared');
+      return out;
+    },
+    counts(z) {
+      const loaded = new Set(state.pulls.filter((q) => q.zoneId === z && q.pacts && q.pacts.length).map((q) => WS.pullKey(q)));
+      const localN = (local.list || []).filter((r) => r.z === z && !loaded.has(r.src)).length;
+      const sh = Array.isArray(shared[z]) ? new Set(shared[z].map((s) => s.src)) : new Set();
+      return { loaded: loaded.size, local: localN, shared: sh.size, sharedState: Array.isArray(shared[z]) ? 'ok' : shared[z] || 'none' };
+    },
+    // everything kept in this browser, as a file to contribute to the shared knowledge
+    async exportFile() {
+      const list = await loadLocal();
+      const samples = list.flatMap((r) => r.samples);
+      if (!samples.length) { toast('このブラウザにはまだナレッジがありません（ログを読み込むと積み立てられます）'); return; }
+      const body = new Blob([JSON.stringify({ v: WS.KN_V, kind: 'wipescope-knowledge', samples })]).stream().pipeThrough(new CompressionStream('gzip'));
+      const url = URL.createObjectURL(await new Response(body).blob());
+      const a = document.createElement('a');
+      a.href = url; a.download = `wipescope-knowledge-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}.json.gz`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      toast(`${list.length} トライ分のナレッジを書き出しました`);
+    },
+  };
+})();
 
 // ---------- advice (draft, host only): why a death happened and what would have prevented it ----------
 let advKey = '', advDeath = null, advCur = null;
@@ -1925,7 +2011,7 @@ function renderAdv() {
   const rootI = a.root && a.root.death ? deaths.findIndex((d) => d.id === a.root.death.id && d.t === a.root.death.t) : -1;
   const di = advDeath !== null && deaths[advDeath] ? advDeath : Math.max(0, rootI);
   const d = deaths[di];
-  const r = WS.advise(p, a, d, { recastOf, shapes: DB.shapes, pulls: state.pulls, analyses: state.analyses,
+  const r = WS.advise(p, a, d, { recastOf, shapes: DB.shapes, samples: KN.samplesFor(p), labels: positionsOf(p),
     avoidable: (id) => !!(DB.oopsy[id] && /Warn|Fail/.test(DB.oopsy[id].cat)) });
   advCur = r;
   const who = posName(p, r.id), N = (v) => Math.round(v).toLocaleString();
@@ -1946,17 +2032,18 @@ function renderAdv() {
   const pos = r.position;
   const L = pos && pos.layout;
   // which pulls were compared: same layout of enemy AoEs / casts / adds (turned or mirrored to match), same head markers
-  const basis = !L ? '' : `敵の範囲・詠唱・雑魚の配置が同じ ${pos.n} トライ${L.turned ? `（うち ${L.turned} 回は回転・反転して合わせた）` : ''}と比べています`
-    + (L.skippedLayout || L.skippedMarks ? `。配置が違う ${L.skippedLayout} トライ${L.skippedMarks ? `・頭上マーカーが違う ${L.skippedMarks} トライ` : ''}は除外` : '') + '。';
+  const basis = !L ? '' : `このギミックの記録のうち、敵の範囲・詠唱・雑魚の配置が同じ ${pos.n} 件${L.turned ? `（うち ${L.turned} 件は回転・反転して合わせた）` : ''}と、${esc(L.label || '')}の位置を比べています`
+    + (L.skippedLayout || L.skippedMarks ? `。配置が違う ${L.skippedLayout} 件${L.skippedMarks ? `・頭上マーカーが違う ${L.skippedMarks} 件` : ''}は除外` : '') + '。';
   const posTxt = !pos ? '' : pos.status === 'same' ? `いつもの位置にいました${pos.spots.length > 1 ? `（いつもは ${pos.spots.length} か所のどれか）` : ''}。位置の問題ではなさそうです。<br><span class="note">${basis}</span>`
     : pos.status === 'diff' ? `いつもの位置から <b class="t">${pos.dist.toFixed(1)}m</b> 離れていました。<br><span class="note">${basis}</span>`
     : pos.status === 'varies' ? `配置をそろえても、トライごとに位置がばらばらで比べられませんでした（担当がランダムに決まるギミックの可能性）。<br><span class="note">${basis}</span>`
-    : `比べられる他のトライがありません。同じ配置でこのギミックを生き残ったトライが2回以上必要です${L && (L.skippedLayout || L.skippedMarks) ? `（配置が違う ${L.skippedLayout} トライ${L.skippedMarks ? `・頭上マーカーが違う ${L.skippedMarks} トライ` : ''}を除外）` : ''}。`;
+    : L && !L.label ? '「ポジション」で MT〜D4 を設定すると、同じポジションの記録と比べられます。'
+    : `比べられる記録がありません。同じ配置でこのギミックを生き残った記録が2件以上必要です${L && (L.skippedLayout || L.skippedMarks) ? `（配置が違う ${L.skippedLayout} 件${L.skippedMarks ? `・頭上マーカーが違う ${L.skippedMarks} 件` : ''}を除外）` : ''}。ナレッジが増えると比べられるようになります。`;
   const turned = pos && pos.model && (pos.model.g.k || pos.model.g.m) ? `（今回の配置に合わせて${pos.model.g.k ? `${pos.model.g.k * 45}°回転` : ''}${pos.model.g.k && pos.model.g.m ? '・' : ''}${pos.model.g.m ? '左右反転' : ''}）` : '';
   const ghost = pos && pos.unsafe ? `<p class="ghostnote note">いつもの動きを今回の配置に重ねると避けるべき範囲に入ってしまうため、いつもの動きは表示していません。</p>`
-    : pos && pos.model ? `<p class="ghostnote">フィールドに、#${pos.model.pull} のトライでの動き${turned}を<b>金色の点線（いつもの動き）</b>で重ねています。実線は今回の動きです（死亡の ${GH_BEFORE / 1000} 秒前から）。</p>
+    : pos && pos.model ? `<p class="ghostnote">フィールドに、${esc(modelName(pos.model))}での動き${turned}を<b>金色の点線（いつもの動き）</b>で重ねています。実線は今回の動きです（死亡の ${GH_BEFORE / 1000} 秒前から）。</p>
       <button type="button" id="advPlay" class="advplay">動きを比べる（${fmt(Math.max(0, r.t - 8000))} から再生）</button>` : '';
-  const posSec = pos ? `<section class="asec"><h3>本来いるべき位置 <span class="atag">他のトライから推測</span></h3><p>${posTxt}</p>${ghost}</section>` : '';
+  const posSec = pos ? `<section class="asec"><h3>本来いるべき位置 <span class="atag">ナレッジから推測</span></h3><p>${posTxt}</p>${ghost}</section>` : '';
   const mech = r.mech ? `<section class="asec"><h3>ギミックの種類 <span class="atag">ログから推測</span></h3><p>${esc(r.ability)}：${esc([r.mech.kind, r.mech.shape].filter(Boolean).join('・') || `${r.mech.hits}人に命中`)}<br>
       <a href="https://www.google.com/search?q=${encodeURIComponent(`${p.zone || ''} ${r.ability} 攻略`)}" target="_blank" rel="noopener">攻略情報を検索する（外部サイト）</a></p></section>` : '';
   const flow = r.flow.length ? `<section class="asec"><h3>直前の流れ（${esc(who)}）</h3>${r.flow.map((f) => `<div class="aflow ${f.kind}"><span class="t">${fmt(f.t)}</span>
@@ -1964,14 +2051,28 @@ function renderAdv() {
   el.innerHTML = `<label class="adeath">対象 <select id="advSel">${deaths.map((x, i) => `<option value="${i}"${i === di ? ' selected' : ''}>${fmt(x.t)} ${esc(posName(p, x.id))}${i === rootI ? '（原因）' : ''}</option>`).join('')}</select></label>
     <p class="ahead"><span class="acls">${esc(d.cause || '')}</span><br>${head}</p>
     ${need}${unused}${posSec}${mech}${flow}
-    <div class="note rnote">試作のため、ホストだけに表示しています（共有で開いた人には見えません）。「ポジション」で MT〜D4 を設定すると、ポジション名で表示します。</div>`;
+    <section class="asec"><h3>ナレッジ <span class="atag">ギミック単位の記録</span></h3><p>${knText(p)}</p>
+      <button type="button" id="knExport" class="advplay">このブラウザのナレッジを書き出す</button></section>
+    <div class="note rnote">試作のため、ホストだけに表示しています（共有で開いた人には見えません）。「ポジション」で MT〜D4 を設定すると、ポジション名で表示し、同じポジションの記録と比べます。</div>`;
+  $('#knExport').onclick = () => KN.exportFile();
   $('#advSel').onchange = (e) => { advDeath = +e.target.value; advKey = ''; renderAdv(); advSeek(); };
   if ($('#advPlay')) $('#advPlay').onclick = () => { unfollow(); seek(Math.max(0, r.t - 8000)); setPlaying(true); };
+}
+// where the model of the usual movement came from: a pull loaded now, this browser's records or the shared knowledge
+function modelName(m) {
+  const q = state.pulls.find((x) => WS.pullKey(x) === m.src);
+  return q ? `#${q.index} のトライ` : `${m.day || ''} の記録`;
+}
+function knText(p) {
+  const c = KN.counts(p.zoneId);
+  const sh = c.sharedState === 'loading' ? '共有ナレッジを読み込み中' : c.sharedState === 'ok' ? `共有ナレッジ ${c.shared} トライ` : '共有ナレッジなし';
+  return `比較に使う記録：いま読み込んだログ ${c.loaded} トライ ＋ このブラウザに積み立てた ${c.local} トライ ＋ ${sh}（重複は1つとして数えます）。<br>
+    <span class="note">ログを読み込むたびに、このブラウザに積み立てます（名前・キャラクターIDは含みません）。書き出したファイルをリポジトリの knowledge/ に追加すると、共有ナレッジとして全員の比較に使われます。</span>`;
 }
 function advSeek() { if (advCur) { unfollow(); setPlaying(false); seek(advCur.t - 1500); } }
 // on the field, around the moment of the death: the usual spot(s) (dashed rings), the player's real path (solid) and
 // the usual movement replayed from a model pull as a ghost (gold, dashed), so both can be followed side by side
-const GH_BEFORE = 12000, GH_AFTER = 3000;
+const GH_BEFORE = 10000, GH_AFTER = 2000;
 function drawAdvGhost(p, t) {
   const r = advCur, pos = r && r.position;
   if (!pos) return;
@@ -1983,10 +2084,9 @@ function drawAdvGhost(p, t) {
     ctx.setLineDash([4, 3]); ctx.globalAlpha = 0.8;
     for (const sp of pos.spots) { ctx.beginPath(); ctx.arc(X(sp.x), Y(sp.y), L(1.6), 0, Math.PI * 2); ctx.stroke(); }
   }
-  const m = pos.model && state.pulls.find((x) => x.index === pos.model.pull);
-  const arr = m && m.pos[r.id];
-  const turn = (q) => { if (!q) return null; const [x, y] = WS.xform(pos.model.g, pos.center, q.x, q.y); return { x, y }; };
-  const gNow = arr ? turn(posAt(arr, pos.model.t + o)) : null;
+  const tr = pos.model && pos.model.tr;
+  const turn = (q) => { if (!q) return null; const [x, y] = WS.xform(pos.model.g, pos.center, q[0], q[1]); return { x, y }; };
+  const gNow = tr ? turn(WS.trackAt(tr, o)) : null;
   if (pos.spots && pos.spots.length && o > -6000) {
     // the spot's own label, unless the ghost is standing on it (its label says the same)
     const s0 = pos.usual || pos.spots[0];
@@ -1995,19 +2095,19 @@ function drawAdvGhost(p, t) {
       ctx.fillText('いつもの位置', X(s0.x), Y(s0.y) - L(1.6) - 4);
     }
   }
-  if (arr) {
-    const path = (a, base, dash, col, alpha, f) => {
+  if (tr) {
+    const path = (get, dash, col, alpha) => {
       ctx.beginPath(); ctx.setLineDash(dash); ctx.strokeStyle = col; ctx.globalAlpha = alpha; ctx.lineWidth = 2;
       let first = true;
       for (let k = -GH_BEFORE; k <= Math.min(o, GH_AFTER); k += 200) {
-        const q = f(posAt(a, base + k));
+        const q = get(k);
         if (!q) continue;
         if (first) { ctx.moveTo(X(q.x), Y(q.y)); first = false; } else ctx.lineTo(X(q.x), Y(q.y));
       }
       ctx.stroke();
     };
-    path(p.pos[r.id], r.t, [], COLORS[roleOf(p.jobs[r.id])], 0.55, (q) => q);
-    path(arr, pos.model.t, [5, 4], CV.accent, 0.9, turn);
+    path((k) => posAt(p.pos[r.id], r.t + k), [], COLORS[roleOf(p.jobs[r.id])], 0.55);
+    path((k) => turn(WS.trackAt(tr, k)), [5, 4], CV.accent, 0.9);
     const g = gNow, q = posAt(p.pos[r.id], t), GR = Math.max(13, L(1.2));
     if (g) {
       if (q && Math.hypot(q.x - g.x, q.y - g.y) > 2) {
@@ -2020,7 +2120,8 @@ function drawAdvGhost(p, t) {
       ctx.fillStyle = CV.accent; ctx.font = `700 13px ${CV.font}`; ctx.textBaseline = 'middle';
       ctx.fillText(jobKana(p.jobs[r.id] || '?'), X(g.x), Y(g.y) + 0.5);
       ctx.textBaseline = 'alphabetic'; ctx.font = `700 10.5px ${CV.font}`;
-      ctx.fillText(`いつもの動き（#${pos.model.pull}）`, X(g.x), Y(g.y) + GR + 13);
+      const q2 = state.pulls.find((x) => WS.pullKey(x) === pos.model.src);
+      ctx.fillText(`いつもの動き（${q2 ? '#' + q2.index : pos.model.day || '記録'}）`, X(g.x), Y(g.y) + GR + 13);
     }
   }
   ctx.restore();

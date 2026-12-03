@@ -1439,6 +1439,82 @@
     return false;
   }
 
+  // ---- mechanic knowledge (ギミック単位) ----
+  // One record per resolution of a mechanic: zone, action, nth time it went off in the pull, the layout of enemy
+  // AoEs / casts / adds around it, and for each position label (MT…D4) where that player stood, whether they
+  // were fine, hit or killed by it, their head markers, and their path from 10 s before to 2 s after.
+  // No names, character IDs or chat: records from many logs (and many parties) can be pooled safely.
+  const KN_V = 1, TR_FROM = -10, TR_TO = 2;
+  const r1 = (v) => Math.round(v * 10) / 10;
+  const pullKey = (pull) => `${pull.zoneId || 0}@${String(pull.startLocal || '').replace(/\D/g, '') || Math.round(pull.t0 || 0)}`;
+  const arenaCenter = (an) => (an && an.arena && an.arena.x !== undefined ? { x: an.arena.x, y: an.arena.y } : { x: 100, y: 100 });
+  function nthTimes(an, id) {
+    const ts = [];
+    for (const g of an.groups) if (g.id === id && !ts.some((x) => Math.abs(x - g.t) < 1500)) ts.push(g.t);
+    return ts.sort((x, y) => x - y);
+  }
+  const marksOf = (pull, id, t) => (pull.marks || []).filter((m) => m.tgt === id && m.t >= t - 15000 && m.t <= t + 1000).map((m) => m.id).sort().join(',');
+  const packLayout = (items) => items.map((it) => [it.id, Math.round(it.rt / 100)].concat(...it.pts.map(([x, y]) => [r1(x), r1(y)])));
+  const unpackLayout = (rows) => rows.map((r) => { const pts = []; for (let q = 2; q + 1 < r.length; q += 2) pts.push([r[q], r[q + 1]]); return { id: r[0], rt: r[1] * 100, pts }; });
+  // MT/ST/T3, H1/H2/H3, D1–D4 from the log: MT = the tank the enemies' auto-attacks hit most; H1 = pure healers
+  // first; D1・D2 melee, D3 physical ranged, D4 caster, the rest in the free D slots
+  const MELEE_J = new Set(['MNK', 'DRG', 'NIN', 'SAM', 'RPR', 'VPR']), RANGED_J = new Set(['BRD', 'MCH', 'DNC']);
+  function autoPositions(pull, an) {
+    const out = {}, role = (j) => ROLE[j] || 'dps';
+    const aa = {};
+    for (const g of (an && an.groups) || []) if (isAuto(g.name)) for (const h of g.hits) aa[h.tgt] = (aa[h.tgt] || 0) + 1;
+    pull.party.filter((id) => role(pull.jobs[id]) === 'tank').sort((x, y) => (aa[y] || 0) - (aa[x] || 0))
+      .forEach((id, i) => { if (i < 3) out[id] = ['MT', 'ST', 'T3'][i]; });
+    const hr = { WHM: 0, AST: 1, SCH: 2, SGE: 3 };
+    pull.party.filter((id) => role(pull.jobs[id]) === 'healer').sort((x, y) => (hr[pull.jobs[x]] ?? 9) - (hr[pull.jobs[y]] ?? 9))
+      .forEach((id, i) => { if (i < 3) out[id] = ['H1', 'H2', 'H3'][i]; });
+    const free = new Set(['D1', 'D2', 'D3', 'D4']), left = [];
+    for (const id of pull.party.filter((x) => role(pull.jobs[x]) === 'dps')) {
+      const j = pull.jobs[id], want = MELEE_J.has(j) ? ['D1', 'D2'] : RANGED_J.has(j) ? ['D3'] : ['D4'];
+      const sl = want.find((x) => free.has(x));
+      if (sl) { out[id] = sl; free.delete(sl); } else left.push(id);
+    }
+    for (const id of left) { const sl = [...free][0]; if (sl) { out[id] = sl; free.delete(sl); } }
+    return out;
+  }
+  // records for every mechanic resolution in a pull (enemy AoEs with a known shape; no auto-attacks or raidwides)
+  function mechSamples(pull, an, labels, shapes) {
+    const out = [], c = arenaCenter(an), src = pullKey(pull), day = String(pull.startLocal || '').slice(0, 10);
+    const ids = new Set();
+    for (const g of an.groups) {
+      const sh = shapes && shapes[g.id];
+      if (!sh || !sh.r || isAuto(g.name) || ((sh.ct === 2 || sh.ct === 5) && sh.r >= 30)) continue;
+      ids.add(g.id);
+    }
+    const deadAt = (id, t) => an.deaths.some((d) => d.id === id && d.t < t - 1500 && (d.raisedAt === undefined || d.raisedAt === null || d.raisedAt > t));
+    for (const id of ids) {
+      nthTimes(an, id).forEach((T, n) => {
+        const near = an.groups.filter((g) => g.id === id && Math.abs(g.t - T) <= 1500);
+        const p = {};
+        for (const [pid, lab] of Object.entries(labels)) {
+          if (!pull.pos[pid] || deadAt(pid, T)) continue;
+          const sm = sampleAt(pull.pos[pid], T);
+          if (!sm || Math.abs(sm[0] - T) > 3000) continue;
+          const died = an.deaths.some((d) => d.id === pid && Math.abs(d.t - T) <= 1500 && d.blow && d.blow.id === id);
+          const hit = near.some((g) => g.hits.some((h) => h.tgt === pid && h.dmg > 0));
+          const tr = [];
+          for (let s2 = TR_FROM; s2 <= TR_TO; s2++) { const q = sampleAt(pull.pos[pid], T + s2 * 1000); tr.push(q ? r1(q[1]) : null, q ? r1(q[2]) : null); }
+          p[lab] = [r1(sm[1]), r1(sm[2]), died ? 'd' : hit ? 'h' : 'ok', marksOf(pull, pid, T), tr];
+        }
+        if (Object.keys(p).length) out.push({ v: KN_V, z: pull.zoneId, id, n, src, day, c: [c.x, c.y], lay: packLayout(layoutAt(pull, an, T, shapes)), p });
+      });
+    }
+    return out;
+  }
+  // a point of a record's path at offset ms from the mechanic (linear between the 1 s steps)
+  function trackAt(tr, ms) {
+    const f = Math.max(TR_FROM, Math.min(TR_TO, ms / 1000)) - TR_FROM, i = Math.floor(f), w = f - i;
+    const at = (q) => (tr[q * 2] === null || tr[q * 2] === undefined ? null : [tr[q * 2], tr[q * 2 + 1]]);
+    const a = at(i), b = at(Math.min(i + 1, (tr.length / 2) - 1));
+    if (!a) return b; if (!b) return a;
+    return [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w];
+  }
+
   // ---- draft: advice for one death (host only, 試作) ----
   // Party-wide mitigation each job brings: [name, kind, percent]. kind mit = damage taken −%, boss = on the enemy
   // (works only when that enemy is the attacker), barrier = barrier of % of max HP (0 = amount varies).
@@ -1526,43 +1602,37 @@
       const shape = !sh ? '' : sh.ct === 3 || sh.ct === 13 ? `扇範囲 ${sh.r}m` : sh.ct === 4 || sh.ct === 12 || sh.ct === 8 ? `直線範囲 ${sh.r}m` : sh.ct === 10 ? `ドーナツ範囲 ${sh.r}m` : sh.ct === 11 ? `十字範囲 ${sh.r}m` : sh.r ? `円範囲 ${sh.r}m` : '';
       res.mech = { kind, shape, hits: n.reduce((s, k) => s + k, 0) };
     }
-    // where the player usually stands for this mechanic: the same resolution (nth time this action went off)
-    // in other pulls of the same fight where the player was not killed by it. Random mechanics (safe spot on
-    // the other side, rotated patterns) are handled by matching the layout of enemy AoEs, casts and adds around
-    // that moment, allowing the arena's 45° rotations and mirror images; only pulls whose layout matches are
-    // used, turned to this pull's layout. Pulls where the player had other head markers are left out too.
-    if (death.blow && death.blow.id && o.pulls && o.analyses) {
-      const times = (al) => {
-        const ts = [];
-        for (const g of al.groups) if (g.id === death.blow.id && !ts.some((x) => Math.abs(x - g.t) < 1500)) ts.push(g.t);
-        return ts.sort((x, y) => x - y);
-      };
-      const k = times(an).findIndex((x) => Math.abs(x - T) < 1500);
+    // where the player usually stands for this mechanic. Compared per mechanic (ギミック単位): records of the same
+    // resolution (zone, action, nth time it went off in the pull) from other pulls — the pulls loaded now, ones
+    // kept in this browser and the shared knowledge — matched by position label (MT…D4), so records from other
+    // parties count too. Random mechanics: only records whose layout of enemy AoEs, casts and adds matches
+    // (turned by the arena's 45° rotations / mirror image), and where the player had the same head markers.
+    if (death.blow && death.blow.id && o.samples) {
+      const lab = (o.labels || {})[death.id];
+      const k = nthTimes(an, death.blow.id).findIndex((x) => Math.abs(x - T) < 1500);
       const here = sampleAt(pull.pos[death.id], T);
-      const c = an.arena && an.arena.x !== undefined ? { x: an.arena.x, y: an.arena.y } : { x: 100, y: 100 };
+      const c = arenaCenter(an);
       const A = layoutAt(pull, an, T, o.shapes);
-      const marksOf = (pl, t) => (pl.marks || []).filter((m) => m.tgt === death.id && m.t >= t - 15000 && m.t <= t + 1000).map((m) => m.id).sort().join(',');
-      const myMarks = marksOf(pull, T);
+      const myMarks = marksOf(pull, death.id, T);
+      const mine = pullKey(pull);
       const pts = [];
       let skippedLayout = 0, skippedMarks = 0, informative = false;
-      o.pulls.forEach((pl, i) => {
-        if (pl === pull || pl.zoneId !== pull.zoneId || !pl.pos[death.id]) return;
-        const al = o.analyses[i];
-        if (!al) return;
-        const t2 = times(al)[k];
-        if (t2 === undefined) return;
-        if (al.deaths.some((d) => d.id === death.id && d.t <= t2 + 1500 && (d.raisedAt === undefined || d.raisedAt === null || d.raisedAt > t2))) return;
-        if (marksOf(pl, t2) !== myMarks) { skippedMarks++; return; }
-        const m = bestXform(A, layoutAt(pl, al, t2, o.shapes), c);
+      const seen = new Set();
+      for (const smp of o.samples) {
+        if (smp.z !== pull.zoneId || smp.id !== death.blow.id || smp.n !== k || smp.src === mine || seen.has(smp.src)) continue;
+        const me = lab && smp.p[lab];
+        // a good example: survived it; for an AoE to avoid, also not hit (stacks and the like are meant to be taken)
+        if (!me || me[2] === 'd' || (me[2] === 'h' && o.avoidable && o.avoidable(death.blow.id))) continue;
+        seen.add(smp.src);
+        if ((me[3] || '') !== myMarks) { skippedMarks++; continue; }
+        const m = bestXform(A, unpackLayout(smp.lay), c);
         if (m.spread >= 1) informative = true;
-        if (m.cost > 3) { skippedLayout++; return; }
-        const s = sampleAt(pl.pos[death.id], t2);
-        if (!s) return;
-        const [x, y] = xform(m.g, c, s[1], s[2]);
-        pts.push({ x, y, pull: pl.index, t: t2, g: m.g, cost: m.cost });
-      });
-      const layout = { skippedLayout, skippedMarks, informative, turned: pts.filter((q) => q.g.k || q.g.m).length };
-      if (!here || k < 0) res.position = { status: 'nodata', n: 0, layout };
+        if (m.cost > 3) { skippedLayout++; continue; }
+        const [x, y] = xform(m.g, c, me[0], me[1]);
+        pts.push({ x, y, src: smp.src, day: smp.day, t: T, g: m.g, cost: m.cost, tr: me[4] });
+      }
+      const layout = { skippedLayout, skippedMarks, informative, turned: pts.filter((q) => q.g.k || q.g.m).length, label: lab || null };
+      if (!lab || !here || k < 0) res.position = { status: 'nodata', n: 0, layout };
       else if (pts.length < 2) res.position = { status: 'nodata', n: pts.length, cur: { x: here[1], y: here[2] }, layout };
       else {
         // group the usual spots (a mechanic can send the same player to one of a few places)
@@ -1577,14 +1647,14 @@
         const covered = spots.reduce((sm, z) => sm + z.pts.length, 0) / pts.length;
         const near = spots.map((z) => ({ c: z, d: Math.hypot(here[1] - z.x, here[2] - z.y) })).sort((a, b) => a.d - b.d)[0];
         const status = !spots.length || covered < 0.7 || spots.length > 3 ? 'varies' : near.d <= R ? 'same' : 'diff';
-        // the model pull for the ghost: closest to the spot's centre, and not standing in an AoE that went off
+        // the model record for the ghost: closest to the spot's centre, and not standing in an AoE that went off
         // in this pull at that moment (a last guard against a wrong layout match)
         let model = null, unsafe = false;
         if (near && status !== 'varies') {
-          const cand = near.c.pts.slice().sort((a, b) => Math.hypot(a.x - near.c.x, a.y - near.c.y) - Math.hypot(b.x - near.c.x, b.y - near.c.y));
+          const cand = near.c.pts.filter((q) => q.tr).sort((a, b) => Math.hypot(a.x - near.c.x, a.y - near.c.y) - Math.hypot(b.x - near.c.x, b.y - near.c.y));
           for (const q of cand) {
             if (o.avoidable && hitByAvoidable(an, T, q.x, q.y, o)) { unsafe = true; continue; }
-            model = { pull: q.pull, t: q.t, g: q.g };
+            model = { src: q.src, day: q.day, g: q.g, tr: q.tr };
             break;
           }
         }
@@ -1680,7 +1750,7 @@
     return { pct: Math.min(1, covered / usable), usable, covered, n: P.gcds.filter((g) => g.t >= a && g.t < b).length };
   }
 
-  const api = { CHANNEL_FX, supportUses, advise, PARTY_MIT, xform, backfill, GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
+  const api = { CHANNEL_FX, supportUses, advise, PARTY_MIT, xform, mechSamples, autoPositions, pullKey, trackAt, KN_V, backfill, GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WipeScope = api;
 })(typeof window !== 'undefined' ? window : globalThis);
