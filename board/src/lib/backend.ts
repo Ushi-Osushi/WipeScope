@@ -11,5 +11,11 @@ const configured = !!(url && key && !url.includes('xxxxxxxx'));
 export const supabase: SupabaseClient | null = configured ? createSupabaseClient(url!, key!) : null;
 export const supabaseConfig = configured ? { url: url!.replace(/\/$/, ''), key: key! } : null;
 
-/** 環境変数が設定されていれば Supabase、なければローカルデモモード */
-export const backend: Backend = supabase ? createSupabaseBackend(supabase) : createLocalBackend();
+/**
+ * WipeScope の「ボード」タブに埋め込まれているとき（?embed=1）。
+ * リプレイから取り込んだ盤面は、Supabase の設定に関係なくこのブラウザの中だけに保存する。
+ */
+export const embedded = new URLSearchParams(window.location.search).has('embed');
+
+/** 環境変数が設定されていれば Supabase、なければローカルデモモード（埋め込み時は常にローカル） */
+export const backend: Backend = supabase && !embedded ? createSupabaseBackend(supabase) : createLocalBackend();

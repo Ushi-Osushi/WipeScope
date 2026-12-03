@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>WipeScope</title>
+<script>
+  // GitHub Pages serves this page for any path it does not know.
+  // Board room URLs (/WipeScope/board/r/<id>) are app routes: send them to the board with ?p=<path>.
+  (function () {
+    var l = window.location, base = '/WipeScope/board/';
+    if (l.pathname.indexOf(base) === 0) l.replace(base + '?p=' + encodeURIComponent(l.pathname.slice(base.length)) + l.hash);
+    else l.replace('/WipeScope/');
+  })();
+</script></head><body></body></html>

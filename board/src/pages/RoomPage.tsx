@@ -1,3 +1,4 @@
+import { href } from '../lib/router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Board, W, boardSize, rotatePatch } from '../components/Board';
 import { ConfirmDialog, Modal, Toasts, useToasts } from '../components/ui';
@@ -18,20 +19,21 @@ const RESET_TEXT: Record<ResetMode, { title: string; message: string; label: str
   clear: { title: 'すべて削除', message: 'ロック中を含む盤面上のオブジェクトをすべて削除します。参加者全員の画面に反映されます。', label: 'すべて削除' },
 };
 
-export function RoomPage({ roomId }: { roomId: string }) {
+/** embed = WipeScope の「ボード」タブの中で表示（共有・参加者表示なし、最初から編集できる） */
+export function RoomPage({ roomId, embed = false }: { roomId: string; embed?: boolean }) {
   const { toasts, push } = useToasts();
-  const [myName, setMyName] = useState<string | null>(() => loadDisplayName() || null);
+  const [myName, setMyName] = useState<string | null>(() => loadDisplayName() || (embed ? '自分' : null));
   const onError = useCallback((m: string) => push(m, 'error'), [push]);
   const r = useRoom(roomId, myName, onError);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [readOnly, setReadOnly] = useState(true); // 初期状態は誤操作防止のため「閲覧のみ」
+  const [readOnly, setReadOnly] = useState(!embed); // 初期状態は誤操作防止のため「閲覧のみ」（WipeScope 内では最初から編集できる）
   const [confirmReset, setConfirmReset] = useState<ResetMode | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [uploading, setUploading] = useState(false);
   const isNarrow = typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches;
   const [panelOpen, setPanelOpen] = useState(true);
-  const [leftOpen, setLeftOpen] = useState(!isNarrow); // スマホでは盤面を広く見せるため左メニューは閉じておく
+  const [leftOpen, setLeftOpen] = useState(!isNarrow && !embed); // スマホと WipeScope 内では盤面を広く見せるため左メニューは閉じておく
   const [saveOpen, setSaveOpen] = useState(false);
   const [listOpen, setListOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -98,7 +100,7 @@ export function RoomPage({ roomId }: { roomId: string }) {
       <CenterMessage>
         <p>ルームが見つかりません。URLが正しいか確認してください。</p>
         {backend.mode === 'local' && <p className="muted">デモモードでは、ルームを作成したブラウザでしか開けません。</p>}
-        <a className="btn primary" href="/">トップへ戻る</a>
+        <a className="btn primary" href={href('/')}>トップへ戻る</a>
       </CenterMessage>
     );
   if (r.loadState === 'error' || !r.room)
@@ -215,17 +217,17 @@ export function RoomPage({ roomId }: { roomId: string }) {
   return (
     <div className="room">
       <header className="topbar">
-        <a href="/" className="brand" title="トップへ">ギミック共有ボード</a>
+        {embed ? <span className="brand">ボード</span> : <a href={href('/')} className="brand" title="トップへ">ギミック共有ボード</a>}
         <div className="room-title">
           <h1 className="room-name" title={room.name}>{room.name}</h1>
           {room.title && (
             <span className="snap-title" title={`表示中の保存データ：${room.title}`}>📄 {room.title}</span>
           )}
         </div>
-        <button className="btn primary" onClick={copyUrl} title="このルームのURLをコピーして、参加者に共有します">
+        {!embed && <button className="btn primary" onClick={copyUrl} title="このルームのURLをコピーして、参加者に共有します">
           🔗 URLをコピー
-        </button>
-        <div className="participants" title={r.participants.map((p) => p.name).join('、')}>
+        </button>}
+        {!embed && <div className="participants" title={r.participants.map((p) => p.name).join('、')}>
           <span className={`status-dot ${r.status}`} title={STATUS_LABEL[r.status]} />
           <span className="p-count">👥 {r.participants.length || 1}</span>
           <span className="p-names">
@@ -234,11 +236,11 @@ export function RoomPage({ roomId }: { roomId: string }) {
               <span key={p.key} className="chip">{p.name}</span>
             ))}
           </span>
-        </div>
+        </div>}
         <button className="btn icon" onClick={() => setShowSettings(true)} title="ルーム設定" aria-label="ルーム設定">⚙</button>
       </header>
 
-      {backend.mode === 'local' && (
+      {backend.mode === 'local' && !embed && (
         <div className="demo-banner">デモモード：同じブラウザのタブ間でのみ同期されます（Supabaseを設定すると他のPCと共有できます）</div>
       )}
       {r.status === 'offline' && <div className="offline-banner">サーバーとの接続が切れています。自動で再接続を試みています…</div>}

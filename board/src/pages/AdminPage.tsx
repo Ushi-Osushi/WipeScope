@@ -13,7 +13,7 @@ import {
   type AdminImage,
   type AdminRoom,
 } from '../lib/adminApi';
-import { navigate } from '../lib/router';
+import { navigate, href } from '../lib/router';
 import { errorMessage } from '../lib/util';
 
 /** 管理者画面：ログイン → ルーム一覧・画像一覧（削除可能） */
@@ -29,7 +29,7 @@ export function AdminPage() {
     return (
       <div className="center-message">
         <p>デモモード（Supabase未設定）では管理者画面は使えません。</p>
-        <a className="btn primary" href="/">トップへ戻る</a>
+        <a className="btn primary" href={href('/')}>トップへ戻る</a>
       </div>
     );
   }
@@ -98,7 +98,7 @@ function AdminLogin({ notice, onLogin }: { notice: string; onLogin(token: string
           </button>
         </form>
         <div className="howto">
-          <a href="/" onClick={(e) => { e.preventDefault(); navigate('/'); }}>← トップへ戻る</a>
+          <a href={href('/')} onClick={(e) => { e.preventDefault(); navigate('/'); }}>← トップへ戻る</a>
         </div>
       </div>
     </div>

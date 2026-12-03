@@ -153,6 +153,16 @@ body.view-rot .lanes { display: block; }
 .lanetip { position: absolute; z-index: 6; pointer-events: none; padding: 6px 10px; background: var(--raise); border: 1px solid var(--line-2); box-shadow: var(--pop-shadow); font-size: 12px; white-space: nowrap; }
 .lanetip b { display: block; color: var(--ink); }
 .lanetip span { color: var(--dim); font-size: 11.5px; }
+/* strategy board tab: the board page in an iframe instead of the replay */
+.bview { display: none; flex: 1; min-height: 0; flex-direction: column; background: var(--bg); }
+body.view-board .bview { display: flex; }
+body.view-board .stage { display: none; }
+@media (min-width: 821px) { body.view-board .app { grid-template-columns: 300px minmax(0, 1fr) 0; } body.view-board .right { display: none; } }
+body.view-board [data-fold=hits], body.view-board [data-fold=recap], body.view-board [data-fold=issues] { display: none; }
+.bbar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.bbar .sp { flex: 1; }
+.bbar .note { font-size: 12px; }
+#bFrame { flex: 1; min-height: 0; width: 100%; border: 0; display: block; background: #15181e; }
 .rotonly { display: none; }
 body.view-rot .rotonly { display: block; }
 body.view-rot [data-fold=verdict], body.view-rot [data-fold=hits], body.view-rot [data-fold=recap], body.view-rot [data-fold=issues] { display: none; }
@@ -354,6 +364,8 @@ details.sub > summary { display: flex; align-items: baseline; gap: 8px; padding:
   .statusbox { order: 10; flex-basis: 100%; margin: 4px 0 0; padding: 0; border: 0; }
   main { order: 1; flex: none; min-height: auto; }
   .stage { flex: none; height: min(100vw, 64vh); }
+  .bview { flex: none; height: min(135vw, 78vh); }
+  .bbar button { flex: 1 1 40%; }
   .hud { left: 12px; top: 8px; max-width: 58%; }
   .hud .mech { font-size: 15px; }
   .casts { width: 40%; right: 10px; top: 8px; }

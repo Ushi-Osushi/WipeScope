@@ -26,7 +26,7 @@
   </header>
   <aside><div class="roombar" id="roombar"></div><div id="pulls"></div></aside>
   <main>
-    <div class="vtabs" id="vtabs"><button data-v="cause" class="on">原因分析</button><button data-v="rot">スキル回し</button></div>
+    <div class="vtabs" id="vtabs"><button data-v="cause" class="on">原因分析</button><button data-v="rot">スキル回し</button><button data-v="board" title="選んだトライの状況を盤面に写して、駒や範囲を動かして説明できます">ボード</button></div>
     <div class="stage" id="stage">
       <canvas id="cv"></canvas>
       <div class="hud"><div class="mech" id="mech"></div><div class="boss" id="boss"></div></div>
@@ -39,6 +39,14 @@
           OverlayPlugin のオーバーレイで開いた場合も、ワイプのたびに解析・再生します。</div>
       </div>
       <div id="progress"></div>
+    </div>
+    <div class="bview" id="bview">
+      <div class="bbar">
+        <span class="note" id="bInfo"></span><span class="sp"></span>
+        <button id="bCause" title="判定の「時刻」の状況で、このトライの盤面を作り直します">原因の時点で作り直す</button>
+        <button id="bNow" title="下のタイムラインで合わせた時点の状況で、このトライの盤面を作り直します">再生位置で作り直す</button>
+      </div>
+      <iframe id="bFrame" title="ボード"></iframe>
     </div>
     <div class="lanes" id="lanesWrap"><canvas id="lanes"></canvas><div class="lanetip" id="laneTip" hidden></div></div>
     <div class="controls">
@@ -1288,6 +1296,7 @@ function selectPull(i, autoplay) {
   setPlaying(!!autoplay);
   if (a.root && a.root.death) { state.selDeath = a.root.death; renderRecap(); }
   drawTimeline();
+  if (state.view === 'board') boardSync(false);
 }
 
 // ---------- verdict / issues / recap ----------
@@ -1577,22 +1586,34 @@ function ensurePact() {
     .catch(() => { pactState = 'failed'; rotKey = ''; renderRot(); });
 }
 function rotAvailable() { return state.pulls.some((p) => p.pacts && p.pacts.length); }
+// the board runs as its own page (board/), so not in an exported HTML file opened offline
+function boardAvailable() { return !window.__WS_EMBED && location.protocol !== 'file:' && state.pulls.length > 0; }
+const viewOk = (v) => v === 'cause' || (v === 'rot' && rotAvailable()) || (v === 'board' && boardAvailable());
+function applyViewClass(v) {
+  state.view = v;
+  document.body.classList.toggle('view-rot', v === 'rot');
+  document.body.classList.toggle('view-board', v === 'board');
+  document.querySelectorAll('#vtabs button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
+}
 function updateViewTabs() {
-  const ok = rotAvailable();
-  $('#vtabs').hidden = !ok;
-  if (!ok && document.body.classList.contains('view-rot')) {
-    document.body.classList.remove('view-rot');
-    document.querySelectorAll('#vtabs button').forEach((b) => b.classList.toggle('on', b.dataset.v === 'cause'));
-    state.view = 'cause'; resize();
-  } else if (ok && state.view !== 'rot' && (() => { try { return localStorage.getItem('wipescope.view') === 'rot'; } catch (e) { return false; } })()) setView('rot');
+  const rot = rotAvailable(), board = boardAvailable();
+  $('#vtabs').hidden = !rot && !board;
+  $('#vtabs [data-v=rot]').hidden = !rot;
+  $('#vtabs [data-v=board]').hidden = !board;
+  const cur = state.view || 'cause';
+  if (!viewOk(cur)) { applyViewClass('cause'); resize(); return; }
+  if (cur === 'cause') {
+    let saved = 'cause';
+    try { saved = localStorage.getItem('wipescope.view') || 'cause'; } catch (e) { /* ignore */ }
+    if (saved !== 'cause' && viewOk(saved)) setView(saved);
+  }
 }
 function setView(v) {
-  if (v === 'rot' && !rotAvailable()) v = 'cause';
-  state.view = v;
+  if (!viewOk(v)) v = 'cause';
   try { localStorage.setItem('wipescope.view', v); } catch (e) { /* ignore */ }
-  document.body.classList.toggle('view-rot', v === 'rot');
-  document.querySelectorAll('#vtabs button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
+  applyViewClass(v);
   if (v === 'rot') ensurePact();
+  if (v === 'board') boardShow();
   rotKey = ''; resize(); renderRot();
 }
 document.querySelectorAll('#vtabs button').forEach((b) => (b.onclick = () => setView(b.dataset.v)));
@@ -1994,17 +2015,21 @@ function drawPets(p, t) {
   }
 }
 // effects that last while the user stays put (Passage of Arms, Collective Unconscious): until the user moves
+// a channelled effect lasts until its user moves (or its maximum length)
+function drawChannelEnd(p, z) {
+  if (z._end !== undefined) return;
+  const fx = WS.CHANNEL_FX[z.id];
+  z._end = z.t + fx.max;
+  for (const s of p.pos[z.src] || []) {
+    if (s[0] <= z.t + 300) continue;
+    if (s[0] > z._end) break;
+    if (Math.hypot(s[1] - z.x, s[2] - z.y) > 0.6) { z._end = s[0]; break; }
+  }
+}
 function drawChannel(p, z, t) {
   const fx = WS.CHANNEL_FX[z.id];
   if (!fx) return;
-  if (z._end === undefined) {
-    z._end = z.t + fx.max;
-    for (const s of p.pos[z.src] || []) {
-      if (s[0] <= z.t + 300) continue;
-      if (s[0] > z._end) break;
-      if (Math.hypot(s[1] - z.x, s[2] - z.y) > 0.6) { z._end = s[0]; break; }
-    }
-  }
+  drawChannelEnd(p, z);
   if (t >= z._end) return;
   ctx.save();
   ctx.fillStyle = CV.buffFill; ctx.strokeStyle = CV.buffLine; ctx.lineWidth = 1.5; ctx.setLineDash(z.est ? [2, 5] : [6, 4]);
@@ -2045,6 +2070,248 @@ function drawPartyFx(p, t) {
     }
     ctx.restore();
   }
+}
+// ---------- strategy board tab ----------
+// The board (board/, React) runs in an iframe. WipeScope turns one moment of the replay into board objects
+// (players, enemies, pets, waymarks, enemy AoEs, placed heals/mitigation) and sends them with postMessage.
+// Each pull gets its own board room, kept in this browser; edits stay until it is rebuilt.
+const BOARD = { frame: null, ready: false, sent: '' };
+const BOARD_COL = { tank: '#2f6fe0', healer: '#2f9e5a', dps: '#d6453f' };
+const BOARD_WM = [['A', '#e05252'], ['B', '#e8c547'], ['C', '#4aa3e0'], ['D', '#b06ee0'], ['1', '#e05252'], ['2', '#e8c547'], ['3', '#4aa3e0'], ['4', '#b06ee0']];
+function boardRoomId(p) {
+  const stamp = String(p.startLocal || '').replace(/\D/g, '') || `${p.zoneId || 0}x${Math.round(p.t0 || 0)}`;
+  return `wipescope_${stamp}_${p.index}`.replace(/[^A-Za-z0-9_-]/g, '').padEnd(16, '0').slice(0, 64);
+}
+const boardCauseT = (a) => { const c = a.card || {}; return c.t !== undefined ? c.t : a.root ? a.root.t : a.finalBlow ? a.finalBlow.t : 0; };
+// short piece label: job abbreviation, with a number only when two players share a job
+function boardLabel(p, id) {
+  const j = p.jobs[id] || '?';
+  const same = p.party.filter((x) => (p.jobs[x] || '?') === j);
+  return jobKana(j) + (same.length > 1 ? same.indexOf(id) + 1 : '');
+}
+// where a resolved AoE is drawn: on the source, or on the first target for circles placed on players;
+// cones that hit a single player point at that player
+function groupGeom(g, sh) {
+  let cx = g.sx, cy = g.sy, hitDir;
+  const hits = g.hits;
+  if ((sh.ct === 2 || sh.ct === 5) && hits.length) {
+    const fromSrc = hits.every((h) => Math.hypot(h.tx - g.sx, h.ty - g.sy) <= sh.r + 1.5);
+    if (!fromSrc) { const h0 = hits.find((h) => h.idx === 0) || hits[0]; cx = h0.tx; cy = h0.ty; }
+  }
+  if ((sh.ct === 13 || sh.ct === 3) && hits.length === 1 && !sh.fan) hitDir = Math.atan2(hits[0].tx - g.sx, hits[0].ty - g.sy);
+  return { cx, cy, hitDir };
+}
+function boardScene(p, a, t) {
+  const span = (Math.max(arenaHW(), arenaHH()) + 3) * 2;
+  const ox = ARENA.x - span / 2, oy = ARENA.y - span / 2;
+  const bx = (x) => (x - ox) / span, by = (y) => (y - oy) / span, bl = (d) => d / span;
+  // board rotation (degrees, clockwise, 0 = up/north) of a world direction
+  const rot = (dx, dy) => Math.round(Math.atan2(dx, -dy) * 1800 / Math.PI) / 10;
+  const objects = [];
+  const add = (o) => objects.push(Object.assign({
+    id: 'ws' + objects.length.toString(36) + Math.random().toString(36).slice(2, 9),
+    label: '', color: '#ffffff', size: 1, rotation: 0, z: objects.length, opacity: 1, w: 0.2, h: 0.2, props: {}, locked: false,
+  }, o));
+  const labelled = new Set();
+  const once = (name) => (name && !labelled.has(name) ? (labelled.add(name), name) : '');
+  // FFXIV shape -> board AoE object(s)
+  const aoe = (sh, cx, cy, h, hitDir, style) => {
+    const r = sh.r, base = Object.assign({ type: 'aoe' }, style);
+    if (isCircle(sh)) return add(Object.assign(base, { x: bx(cx), y: by(cy), w: bl(r * 2), h: bl(r * 2), props: { shape: 'circle' } }));
+    if (sh.ct === 3 || sh.ct === 13) {
+      const [dx, dy] = dirVec(hitDir !== undefined ? hitDir : h);
+      const arc = sh.fan || (hitDir !== undefined ? 30 : 60);
+      return add(Object.assign(base, { x: bx(cx), y: by(cy), w: bl(r * 2), h: bl(r * 2), rotation: rot(dx, dy), props: { shape: 'circle', arc } }));
+    }
+    if (sh.ct === 4 || sh.ct === 12 || sh.ct === 8) {
+      const [dx, dy] = dirVec(h);
+      return add(Object.assign(base, { x: bx(cx + dx * r / 2), y: by(cy + dy * r / 2), w: bl(sh.w || 4), h: bl(r), rotation: rot(dx, dy), props: { shape: 'line' } }));
+    }
+    if (sh.ct === 10) {
+      const inner = sh.inner || Math.max(3, r * 0.3);
+      return add(Object.assign(base, { x: bx(cx), y: by(cy), w: bl(r * 2), h: bl(r * 2), props: { shape: 'donut', inner: Math.min(0.95, inner / r) } }));
+    }
+    if (sh.ct === 11) {
+      const [dx, dy] = dirVec(h);
+      for (const k of [0, 90]) add(Object.assign({}, base, { label: k ? '' : base.label, x: bx(cx), y: by(cy), w: bl(sh.w || 5), h: bl(r * 2), rotation: rot(dx, dy) + k, props: { shape: 'line' } }));
+    }
+  };
+  const visible = (sh) => sh && sh.r && !(isCircle(sh) && sh.r >= 30);
+  // waymarks
+  for (const [k, w] of Object.entries(p.waymarks || {})) {
+    const m = BOARD_WM[+k];
+    if (m) add({ type: 'waymark', label: m[0], color: m[1], x: bx(w.x), y: by(w.y) });
+  }
+  // placed heals / mitigation (Sacred Soil, Earthly Star, Passage of Arms ...) and area heals/mitigation just used
+  for (const z of p.gzones || []) {
+    if (z.t > t) continue;
+    if (z.chan) {
+      const fx = WS.CHANNEL_FX[z.id];
+      if (!fx) continue;
+      drawChannelEnd(p, z);
+      if (t >= z._end) continue;
+      const base = { type: 'aoe', color: '#5cc985', opacity: 0.35, label: once(fx.name), x: bx(z.x), y: by(z.y), w: bl(fx.r * 2), h: bl(fx.r * 2) };
+      if (fx.cone) {
+        const [dx, dy] = dirVec(z.h || 0);
+        add(Object.assign(base, { rotation: rot(fx.back ? -dx : dx, fx.back ? -dy : dy), props: { shape: 'circle', arc: fx.cone } }));
+      } else add(Object.assign(base, { props: { shape: 'circle' } }));
+      continue;
+    }
+    const fx = WS.GROUND_FX[z.id];
+    if (!fx) continue;
+    const early = (p.gzEnds || []).find((e) => e.src === z.src && e.of === z.id && e.t > z.t + 500);
+    if (t >= Math.min(z.t + fx.dur, early ? early.t : Infinity)) continue;
+    add({ type: 'aoe', color: '#5fc8e6', opacity: 0.35, label: once(fx.name), x: bx(z.x), y: by(z.y), w: bl(fx.r * 2), h: bl(fx.r * 2), props: { shape: 'circle' } });
+  }
+  for (const e of p.pfx || []) {
+    if (!e.r || e.boss || t - e.t < 0 || t - e.t > 1600) continue;
+    let x = e.x, y = e.y;
+    if (e.tgt && p.pos[e.tgt]) { const q = posAt(p.pos[e.tgt], t); if (q) { x = q.x; y = q.y; } }
+    if (x === null || x === undefined || y === null) continue;
+    add({ type: 'aoe', color: '#5cc985', opacity: 0.3, label: once(e.name), x: bx(x), y: by(y), w: bl(e.r * 2), h: bl(e.r * 2), props: { shape: 'circle' } });
+  }
+  // enemy telegraphs being cast, then AoEs that just went off
+  const seen = new Set();
+  for (const c of p.casts) {
+    if (c.t > t) break;
+    const end = c.t + (c.dur || 0) * 1000;
+    if (t > end + 100) continue;
+    const sh = DB.shapes[c.id];
+    if (!visible(sh) || c.x === null) continue;
+    const selfCentered = c.tgt === c.src || c.tgt === 'E0000000' || !c.tgt || c.tgt.startsWith('4');
+    if (!selfCentered) continue;
+    seen.add(c.id + '|' + Math.round(c.x) + '|' + Math.round(c.y));
+    aoe(sh, c.x, c.y, c.h, undefined, { color: '#ff7a33', opacity: 0.35, label: once(c.name) });
+  }
+  for (const g of a.groups) {
+    const age = t - g.t;
+    if (age < 0) break;
+    if (age > 1500) continue;
+    const sh = DB.shapes[g.id];
+    if (!visible(sh) || g.sx === null) continue;
+    const { cx, cy, hitDir } = groupGeom(g, sh);
+    if (cx === null || seen.has(g.id + '|' + Math.round(cx) + '|' + Math.round(cy))) continue;
+    const bad = DB.oopsy[g.id] && /Warn|Fail/.test(DB.oopsy[g.id].cat) && g.hits.some((h) => h.dmg > 0);
+    aoe(sh, cx, cy, g.sh, hitDir, { color: bad ? '#e0322a' : '#ff7a33', opacity: 0.5, label: once(g.name) });
+  }
+  // tethers: a line between the two (does not follow when the pieces are moved)
+  for (const th of p.tethers) {
+    if (th.t > t) break;
+    if (t - th.t > 6000) continue;
+    const A = posAt(p.pos[th.a], t), B = posAt(p.pos[th.b], t);
+    if (!A || !B) continue;
+    const x0 = Math.min(A.x, B.x), y0 = Math.min(A.y, B.y), w = Math.max(0.2, Math.abs(A.x - B.x)), h = Math.max(0.2, Math.abs(A.y - B.y));
+    const fx = (x) => (x - x0) / w, fy = (y) => (y - y0) / h;
+    add({ type: 'drawing', color: '#78dcff', x: bx(x0 + w / 2), y: by(y0 + h / 2), w: bl(w), h: bl(h), props: { paths: [[[fx(A.x), fy(A.y)], [fx(B.x), fy(B.y)]]], sw: 0.005 } });
+  }
+  // enemies that are on the field
+  for (const [id, e] of Object.entries(p.enemies)) {
+    if (!p.pos[id] || (e.maxhp || 0) <= 1000) continue;
+    if (e.removed !== undefined && t > e.removed) continue;
+    if (t < p.pos[id][0][0] - 500) continue;
+    const q = posAt(p.pos[id], t);
+    if (!q || q.hp === 0) continue;
+    const big = (e.maxhp || 0) > 1e6;
+    add({ type: 'enemy', label: e.name || 'BOSS', color: '#7a2230', size: big ? 1 : 0.6, x: bx(q.x), y: by(q.y) });
+  }
+  // pets
+  for (const [id, pet] of Object.entries(p.pets || {})) {
+    const arr = p.pos[id];
+    if (!arr || !arr.length) continue;
+    const s = WS.sampleAt(arr, t);
+    if (!s || t < arr[0][0] - 500 || t - s[0] > 6000) continue;
+    const q = posAt(arr, t);
+    if (!q) continue;
+    add({ type: 'player', label: pet.name.replace(/^フェアリー・/, ''), color: BOARD_COL[roleOf(p.jobs[pet.owner])], size: 0.6, x: bx(q.x), y: by(q.y) });
+  }
+  // players (by role: tank, healer, DPS); the dead are faded and marked ✕
+  for (const id of byRole(p)) {
+    const q = posAt(p.pos[id], t);
+    if (!q) continue;
+    const dead = isDead(p, a, id, t);
+    add({ type: 'player', label: (dead ? '✕' : '') + boardLabel(p, id), color: BOARD_COL[roleOf(p.jobs[id])], opacity: dead ? 0.45 : 1, x: bx(q.x), y: by(q.y) });
+  }
+  return { objects, bg: { url: boardArenaSvg(span, ox, oy), w: 1000, h: 1000 } };
+}
+// arena floor as the board background (same framing as the replay: arena + 3 yalms around it)
+function boardArenaSvg(span, ox, oy) {
+  const S = 1000, k = S / span, px = (x) => ((x - ox) * k).toFixed(1), py = (y) => ((y - oy) * k).toFixed(1);
+  const HW = arenaHW(), HH = arenaHH(), RR = Math.max(HW, HH);
+  const floor = ARENA.shape === 'rect'
+    ? `<rect x="${px(ARENA.x - HW)}" y="${py(ARENA.y - HH)}" width="${(HW * 2 * k).toFixed(1)}" height="${(HH * 2 * k).toFixed(1)}"`
+    : `<circle cx="${px(ARENA.x)}" cy="${py(ARENA.y)}" r="${(ARENA.r * k).toFixed(1)}"`;
+  let grid = '';
+  for (let g = -Math.ceil(RR / 5) * 5; g <= RR; g += 5) {
+    grid += `<path d="M${px(ARENA.x + g)} 0V${S}M0 ${py(ARENA.y + g)}H${S}"/>`;
+  }
+  const rings = ARENA.shape === 'rect' ? '' : [0.33, 0.66].map((f) => `<circle cx="${px(ARENA.x)}" cy="${py(ARENA.y)}" r="${(ARENA.r * f * k).toFixed(1)}"/>`).join('');
+  const lab = (s, x, y) => `<text x="${px(x)}" y="${py(y)}">${s}</text>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}" viewBox="0 0 ${S} ${S}">`
+    + `<rect width="${S}" height="${S}" fill="#15181e"/>`
+    + `<clipPath id="a">${floor}/></clipPath>`
+    + `${floor} fill="#2b2a2e" stroke="#b39a62" stroke-width="3"/>`
+    + `<g clip-path="url(#a)" fill="none" stroke="#ffffff" stroke-opacity=".09" stroke-width="1.5">${grid}${rings}</g>`
+    + `<g fill="#d8d2c4" font-family="sans-serif" font-size="22" font-weight="700" text-anchor="middle" dominant-baseline="central">`
+    + lab('北', ARENA.x, ARENA.y - HH - 1.6) + lab('南', ARENA.x, ARENA.y + HH + 1.6) + lab('西', ARENA.x - HW - 1.6, ARENA.y) + lab('東', ARENA.x + HW + 1.6, ARENA.y)
+    + '</g></svg>';
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+function boardShow() {
+  if (!BOARD.frame) {
+    BOARD.frame = $('#bFrame');
+    window.addEventListener('message', (e) => {
+      if (e.origin !== location.origin || e.source !== BOARD.frame.contentWindow) return;
+      if (e.data && e.data.type === 'wipescope:board-ready') { BOARD.ready = true; BOARD.sent = ''; boardSync(false); }
+    });
+    BOARD.frame.src = 'board/?embed=1';
+  } else boardSync(false);
+}
+const boardExists = (id) => { try { return !!localStorage.getItem('gsb:room:' + id); } catch (e) { return false; } };
+// replace = false: show this pull's board as last edited (made from the cause moment the first time)
+// replace = true : rebuild it from moment t
+function boardSync(replace, t) {
+  const p = state.pulls[state.sel], a = state.analyses[state.sel];
+  if (!BOARD.ready || !p || !a || state.view !== 'board') return;
+  const id = boardRoomId(p);
+  if (!replace && BOARD.sent === id) return;
+  const at = t !== undefined ? t : boardCauseT(a);
+  const scene = boardScene(p, a, at);
+  BOARD.frame.contentWindow.postMessage({
+    type: 'wipescope:board', roomId: id, name: `#${p.index} ${fmt(at)} ${a.lastBoss || ''}`.trim(),
+    objects: scene.objects, bg: scene.bg, replace: !!replace,
+  }, location.origin);
+  BOARD.sent = id;
+  boardPrune(id);
+}
+function boardRebuild(t) {
+  const p = state.pulls[state.sel];
+  if (!p) return;
+  if (boardExists(boardRoomId(p)) && !confirm(`このトライの盤面を ${fmt(t)} の状況で作り直します。\n動かした駒や追加した範囲は元に戻ります（ボードの「名前を付けて保存」で保存したものは残ります）。`)) return;
+  boardSync(true, t);
+}
+$('#bCause').onclick = () => { const a = state.analyses[state.sel]; if (a) boardRebuild(boardCauseT(a)); };
+$('#bNow').onclick = () => boardRebuild(state.t);
+// keep at most 60 pull boards in this browser (oldest go first)
+function boardPrune(keep) {
+  try {
+    const rooms = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith('gsb:room:wipescope_') || k === 'gsb:room:' + keep) continue;
+      let at = '';
+      try { at = JSON.parse(localStorage.getItem(k)).room.createdAt || ''; } catch (e) { /* broken entry: goes first */ }
+      rooms.push([at, k]);
+    }
+    rooms.sort().slice(0, Math.max(0, rooms.length - 59)).forEach(([, k]) => localStorage.removeItem(k));
+  } catch (e) { /* ignore */ }
+}
+let boardInfoKey = '';
+function boardInfo(p, a, t) {
+  const key = state.sel + '|' + Math.round(t / 100);
+  if (key === boardInfoKey) return;
+  boardInfoKey = key;
+  $('#bInfo').textContent = `#${p.index} 原因 ${fmt(boardCauseT(a))}`;
+  $('#bNow').textContent = `再生位置（${fmt(t)}）で作り直す`;
 }
 function clipArena() {
   ctx.save();
@@ -2135,14 +2402,7 @@ function draw() {
     const alpha = 1 - age / 900;
     const hits = g.hits;
     if (sh && sh.r && !(isCircle(sh) && sh.r >= 30) && g.sx !== null) {
-      let cx = g.sx, cy = g.sy, hitDir;
-      if ((sh.ct === 2 || sh.ct === 5) && hits.length) {
-        const fromSrc = hits.every((h) => Math.hypot(h.tx - g.sx, h.ty - g.sy) <= sh.r + 1.5);
-        if (!fromSrc) { const h0 = hits.find((h) => h.idx === 0) || hits[0]; cx = h0.tx; cy = h0.ty; }
-      }
-      if ((sh.ct === 13 || sh.ct === 3) && hits.length === 1 && !sh.fan) {
-        hitDir = Math.atan2(hits[0].tx - g.sx, hits[0].ty - g.sy);
-      }
+      const { cx, cy, hitDir } = groupGeom(g, sh);
       const isBad = DB.oopsy[g.id] && /Warn|Fail/.test(DB.oopsy[g.id].cat) && hits.some((h) => h.dmg > 0);
       if (cx !== null && shapePath(sh, cx, cy, g.sh, hitDir)) {
         ctx.fillStyle = isBad ? `rgba(230,50,40,${0.45 * alpha})` : `rgba(255,110,30,${0.38 * alpha})`;
@@ -2258,6 +2518,7 @@ function draw() {
   $('#time').textContent = `${fmt(t)} / ${fmt(p.end)}`;
   renderParty(p, partyState);
   if (state.view === 'rot') renderRot(); else renderHits(false);
+  if (state.view === 'board') boardInfo(p, a, t);
 }
 
 function renderParty(p, ps) {

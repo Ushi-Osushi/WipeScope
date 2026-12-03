@@ -5,6 +5,7 @@ FF14 の固定パーティ向けに、レイドギミックを説明するため
 
 - 構成：React + TypeScript（Vite）／盤面は SVG／同期と保存は Supabase／公開は Cloudflare Pages
 - ログイン不要。ルームURL（推測困難な22文字のID）を知っている人だけが参加できます。
+- WipeScope に組み込み済み：WipeScope の「ボード」タブでは、リプレイから取り込んだ盤面をこのボードで編集できます（`?embed=1`、`src/pages/EmbedPage.tsx`）。WipeScope の GitHub Pages 用のビルドは、リポジトリ直下の `tools/build_board.sh` で行います（公開場所 `/WipeScope/board/`）。Cloudflare Pages では従来どおり `npm run build`（公開場所 `/`）で動きます
 
 ---
 

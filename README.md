@@ -42,6 +42,16 @@ FF14 の ACT（Advanced Combat Tracker）のログから、ワイプ（全滅）
 - 並びはタンク → ヒーラー → DPS の順
 - **ホストだけが見られる機能です**。メンバー同士の比較が不和のもとにならないよう、共有（ライブ共有・保存される共有）にはスキル回しのデータを載せません。共有 URL から開いた人にはタブ自体が表示されません
 
+### ボード（壊滅した場面の説明・本来の立ち位置の図示）
+画面上部の「ボード」タブに切り替えると、選んだトライの状況を盤面に写して、ドラッグで動かせます。
+- 最初は判定の「時刻」（原因の時点）の状況で作ります。下のタイムラインで時刻を合わせて「再生位置で作り直す」を押すと、その時点の状況で作り直します
+- 写すもの: フィールドの形（背景）、フィールドマーカー、プレイヤー（ジョブの略称。死亡中は ✕ 付きで薄く表示）、ペット、敵、その時点で詠唱中・発動直後の敵の範囲攻撃（円・扇・直線・十字・ドーナツ）、設置した回復・軽減（野戦治療の陣など）と使った直後の範囲の回復・軽減、線（テザー）
+- 駒・範囲は移動・拡大縮小・回転・色や名前の変更・追加・削除ができます（操作はギミック共有ボードと同じ）
+- トライごとに、このブラウザに保存されます。別のトライを見てから戻っても、動かした状態のままです（最大60トライ分、古いものから消えます）
+- 「名前を付けて保存」で、同じトライの中に「壊滅時」「本来の位置」のように複数の配置を残せます
+- ログを読み込んだ人・共有 URL から開いた人のどちらも使えます。ボードの内容は自分のブラウザの中だけにあり、ほかの人には送られません
+- 書き出した HTML ファイルをオフラインで開いたときは使えません
+
 ### オフラインで見る（出先・スマホ）
 「共有」→「オフライン用に書き出す・保存する」で、選択中のトライ（またはすべてのトライ）を持ち出せます。
 - **HTML を書き出す**: リプレイと表示機能をまとめた1つの HTML ファイルを作ります。ネットにつながっていなくても PC・Android のブラウザで開けます（スマホでは共有シートから LINE などに送れます）
@@ -162,6 +172,9 @@ data/config.json     共有サーバーの URL
 tools/build.py       docs/index.html を生成
 worker/              共有サーバー（Cloudflare Worker）
 test/analyze_log.js  Node でログを判定して結果を表示: node test/analyze_log.js Network_xxx.log
+board/               ギミック共有ボード（React + TypeScript + Vite）。「ボード」タブの中身と、単独のボード（/WipeScope/board/）
+tools/build_board.sh board/ をビルドして docs/board/ に出力（Node.js 18 以上が必要）
+docs/404.html        GitHub Pages で、ボードのルーム URL（/WipeScope/board/r/…）を直接開いたときにボードへ戻す
 ```
 
 ローカルで通しの確認をするとき:
@@ -170,6 +183,19 @@ cd worker && npm run db:init:local && npm run dev          # http://localhost:87
 python3 tools/build.py --api http://localhost:8787 --out docs/index.html
 python3 -m http.server 8765 -d docs                       # http://localhost:8765
 ```
+
+## 共同開発
+
+ギミック共有ボード（`board/`）は [osakitenta/ff14-gimmick-board](https://github.com/osakitenta/ff14-gimmick-board) を変更履歴ごと取り込んだものです（公開リポジトリのため、接続情報の `.env.local` は履歴から除いています）。
+
+- 変更は作業用のブランチで行い、プルリクエストでお互いに確認してから `main` に入れます
+- `board/` を変更したら `./tools/build_board.sh`、`src/` や `data/` を変更したら `python3 tools/build.py` を実行して、`docs/` の生成物も一緒にコミットします（GitHub Pages は `docs/` をそのまま公開します）
+- WipeScope とボードのつなぎ目:
+  - WipeScope 側: `src/viewer.html` の `boardScene()`（リプレイのある時点 → ボードのオブジェクト）と `boardSync()`（iframe に送る）
+  - ボード側: `board/src/pages/EmbedPage.tsx`（`?embed=1` で開いたとき、届いた盤面をこのブラウザのルームとして表示）
+  - 座標は盤面に対する 0〜1。WipeScope のリプレイと同じく、フィールドの外側3ヤルム分までを盤面にしています
+- 元のリポジトリで続けた変更を取り込むとき: `git subtree pull --prefix=board https://github.com/osakitenta/ff14-gimmick-board main`
+- 単独のボード（`/WipeScope/board/`）で他の PC と共有するには Supabase の設定が必要です。`board/.env.production.local`（コミットしない）に `VITE_SUPABASE_URL` と `VITE_SUPABASE_ANON_KEY` を書いてからビルドします。未設定のときはデモモード（同じブラウザのタブ間だけ）で動きます。WipeScope の「ボード」タブは設定にかかわらず常にブラウザの中だけで動きます
 
 ## クレジット
 - 失敗技・回避可能技・時間切れ技の分類: [cactbot](https://github.com/OverlayPlugin/cactbot)（Apache License 2.0）の oopsyraidsy / timeline データを参考
