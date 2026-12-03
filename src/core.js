@@ -1342,6 +1342,103 @@
     return out.sort((x, y) => x.t - y.t);
   }
 
+  // ---- layout matching for random mechanics ----
+  // the arena's symmetries: rotations by 45° (k) and the mirror image (m), about the arena centre
+  const D8 = [];
+  for (let k = 0; k < 8; k++) for (const m of [false, true]) D8.push({ k, m });
+  function xform(g, c, x, y) {
+    let dx = x - c.x;
+    const dy = y - c.y;
+    if (g.m) dx = -dx;
+    const a = g.k * Math.PI / 4, cs = Math.cos(a), sn = Math.sin(a);
+    return [c.x + dx * cs - dy * sn, c.y + dx * sn + dy * cs];
+  }
+  const DIRECTIONAL = new Set([3, 13, 4, 12, 8, 11]);
+  // where enemy AoEs went off, casts were aimed and adds stood, from 10 s before to 1 s after the moment T
+  const LAYOUT_BEFORE = 10000;
+  function layoutAt(pull, an, T, shapes) {
+    const items = [];
+    const ahead = (x, y, h) => [x + Math.sin(h) * 5, y + Math.cos(h) * 5];
+    for (const g of an.groups) {
+      const rt = g.t - T;
+      if (rt < -LAYOUT_BEFORE || rt > 1000 || g.sx === null || g.sx === undefined || isAuto(g.name)) continue;
+      const sh = shapes && shapes[g.id];
+      if (sh && (sh.ct === 2 || sh.ct === 5) && sh.r >= 30) continue;
+      // circles dropped on players follow where the players stood: a result, not part of the layout
+      if (sh && (sh.ct === 2 || sh.ct === 5) && g.hits.length && !g.hits.every((h) => Math.hypot(h.tx - g.sx, h.ty - g.sy) <= sh.r + 1.5)) continue;
+      const cx = g.sx, cy = g.sy;
+      const pts = [[cx, cy]];
+      if (sh && DIRECTIONAL.has(sh.ct) && g.sh !== null && g.sh !== undefined) pts.push(ahead(cx, cy, g.sh));
+      items.push({ id: 'g' + g.id, rt, pts });
+    }
+    for (const c of pull.casts) {
+      const rt = c.t - T;
+      if (rt < -LAYOUT_BEFORE || rt > 1000 || c.x === null || c.x === undefined || isAuto(c.name)) continue;
+      const pts = [[c.x, c.y]];
+      if (c.h !== null && c.h !== undefined) pts.push(ahead(c.x, c.y, c.h));
+      items.push({ id: 'c' + c.id, rt, pts });
+    }
+    for (const [id, e] of Object.entries(pull.enemies || {})) {
+      if ((e.maxhp || 0) <= 1000 || !pull.pos[id]) continue;
+      const sm = sampleAt(pull.pos[id], T);
+      if (!sm || Math.abs(sm[0] - T) > 3000 || sm[4] === 0) continue;
+      items.push({ id: 'e' + e.name, rt: 0, pts: [[sm[1], sm[2]]] });
+    }
+    return items;
+  }
+  // how far apart two layouts are (mean, in yalms) when B is turned by g; an item with no counterpart counts 12
+  function layoutCost(A, B, g, c) {
+    if (!A.length) return 0;
+    let sum = 0;
+    for (const a of A) {
+      let best = 12;
+      for (const b of B) {
+        if (b.id !== a.id || Math.abs(b.rt - a.rt) > 1500 || b.pts.length !== a.pts.length) continue;
+        let d = 0;
+        for (let q = 0; q < a.pts.length; q++) {
+          const [x, y] = xform(g, c, b.pts[q][0], b.pts[q][1]);
+          d += Math.hypot(x - a.pts[q][0], y - a.pts[q][1]);
+        }
+        d /= a.pts.length;
+        if (d < best) best = d;
+      }
+      sum += best;
+    }
+    return sum / A.length;
+  }
+  // the turn that fits best (no turn when it fits about as well); spread = how much the choice mattered
+  function bestXform(A, B, c) {
+    const costs = D8.map((g) => layoutCost(A, B, g, c));
+    let bi = 0;
+    costs.forEach((v, i) => { if (v < costs[bi] - 1e-6) bi = i; });
+    if (costs[0] <= costs[bi] + 0.3) bi = 0;
+    return { g: D8[bi], cost: costs[bi], spread: Math.max(...costs) - costs[bi] };
+  }
+  // is (x, y) inside an AoE that should be avoided and went off in this pull around T?
+  function inShape(sh, cx, cy, h, x, y) {
+    const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy);
+    if (sh.ct === 2 || sh.ct === 5 || sh.ct === 7) return d <= sh.r;
+    if (sh.ct === 10) return d <= sh.r && d >= (sh.inner || Math.max(3, sh.r * 0.3));
+    const vx = Math.sin(h), vy = Math.cos(h), along = dx * vx + dy * vy, perp = Math.abs(dx * vy - dy * vx);
+    if (sh.ct === 3 || sh.ct === 13) return d <= sh.r && Math.acos(Math.max(-1, Math.min(1, along / (d || 1)))) * 180 / Math.PI <= (sh.fan || 60) / 2 + 2;
+    if (sh.ct === 4 || sh.ct === 12 || sh.ct === 8) return along >= 0 && along <= sh.r && perp <= (sh.w || 4) / 2;
+    if (sh.ct === 11) { const w = (sh.w || 5) / 2; return (Math.abs(along) <= sh.r && perp <= w) || (perp <= sh.r && Math.abs(along) <= w); }
+    return false;
+  }
+  function hitByAvoidable(an, T, x, y, o) {
+    for (const g of an.groups) {
+      if (Math.abs(g.t - T) > 700 || !o.avoidable(g.id) || g.sx === null || g.sx === undefined) continue;
+      const sh = o.shapes && o.shapes[g.id];
+      if (!sh || !sh.r) continue;
+      let cx = g.sx, cy = g.sy;
+      if ((sh.ct === 2 || sh.ct === 5) && g.hits.length && !g.hits.every((h) => Math.hypot(h.tx - g.sx, h.ty - g.sy) <= sh.r + 1.5)) {
+        const h0 = g.hits.find((h) => h.idx === 0) || g.hits[0]; cx = h0.tx; cy = h0.ty;
+      }
+      if (inShape(sh, cx, cy, g.sh || 0, x, y)) return true;
+    }
+    return false;
+  }
+
   // ---- draft: advice for one death (host only, 試作) ----
   // Party-wide mitigation each job brings: [name, kind, percent]. kind mit = damage taken −%, boss = on the enemy
   // (works only when that enemy is the attacker), barrier = barrier of % of max HP (0 = amount varies).
@@ -1430,50 +1527,69 @@
       res.mech = { kind, shape, hits: n.reduce((s, k) => s + k, 0) };
     }
     // where the player usually stands for this mechanic: the same resolution (nth time this action went off)
-    // in other pulls of the same fight, where the player was not killed by it
+    // in other pulls of the same fight where the player was not killed by it. Random mechanics (safe spot on
+    // the other side, rotated patterns) are handled by matching the layout of enemy AoEs, casts and adds around
+    // that moment, allowing the arena's 45° rotations and mirror images; only pulls whose layout matches are
+    // used, turned to this pull's layout. Pulls where the player had other head markers are left out too.
     if (death.blow && death.blow.id && o.pulls && o.analyses) {
-      const times = (pl, al) => {
+      const times = (al) => {
         const ts = [];
         for (const g of al.groups) if (g.id === death.blow.id && !ts.some((x) => Math.abs(x - g.t) < 1500)) ts.push(g.t);
         return ts.sort((x, y) => x - y);
       };
-      const k = times(pull, an).findIndex((x) => Math.abs(x - T) < 1500);
+      const k = times(an).findIndex((x) => Math.abs(x - T) < 1500);
       const here = sampleAt(pull.pos[death.id], T);
+      const c = an.arena && an.arena.x !== undefined ? { x: an.arena.x, y: an.arena.y } : { x: 100, y: 100 };
+      const A = layoutAt(pull, an, T, o.shapes);
+      const marksOf = (pl, t) => (pl.marks || []).filter((m) => m.tgt === death.id && m.t >= t - 15000 && m.t <= t + 1000).map((m) => m.id).sort().join(',');
+      const myMarks = marksOf(pull, T);
       const pts = [];
+      let skippedLayout = 0, skippedMarks = 0, informative = false;
       o.pulls.forEach((pl, i) => {
         if (pl === pull || pl.zoneId !== pull.zoneId || !pl.pos[death.id]) return;
         const al = o.analyses[i];
         if (!al) return;
-        const t2 = times(pl, al)[k];
+        const t2 = times(al)[k];
         if (t2 === undefined) return;
         if (al.deaths.some((d) => d.id === death.id && d.t <= t2 + 1500 && (d.raisedAt === undefined || d.raisedAt === null || d.raisedAt > t2))) return;
+        if (marksOf(pl, t2) !== myMarks) { skippedMarks++; return; }
+        const m = bestXform(A, layoutAt(pl, al, t2, o.shapes), c);
+        if (m.spread >= 1) informative = true;
+        if (m.cost > 3) { skippedLayout++; return; }
         const s = sampleAt(pl.pos[death.id], t2);
-        if (s) pts.push({ x: s[1], y: s[2], pull: pl.index, t: t2 });
+        if (!s) return;
+        const [x, y] = xform(m.g, c, s[1], s[2]);
+        pts.push({ x, y, pull: pl.index, t: t2, g: m.g, cost: m.cost });
       });
-      if (!here || k < 0) res.position = { status: 'nodata', n: 0 };
-      else if (pts.length < 2) res.position = { status: 'nodata', n: pts.length, cur: { x: here[1], y: here[2] } };
+      const layout = { skippedLayout, skippedMarks, informative, turned: pts.filter((q) => q.g.k || q.g.m).length };
+      if (!here || k < 0) res.position = { status: 'nodata', n: 0, layout };
+      else if (pts.length < 2) res.position = { status: 'nodata', n: pts.length, cur: { x: here[1], y: here[2] }, layout };
       else {
-        // group the usual spots (a mechanic can send the same player to one of a few places, e.g. north or south stack)
+        // group the usual spots (a mechanic can send the same player to one of a few places)
         const R = 5, cl = [];
         for (const q of pts) {
-          const c = cl.find((c) => Math.hypot(c.x - q.x, c.y - q.y) <= R);
-          if (c) { c.pts.push(q); c.x = c.pts.reduce((s, z) => s + z.x, 0) / c.pts.length; c.y = c.pts.reduce((s, z) => s + z.y, 0) / c.pts.length; }
+          const cc = cl.find((z) => Math.hypot(z.x - q.x, z.y - q.y) <= R);
+          if (cc) { cc.pts.push(q); cc.x = cc.pts.reduce((sm, z) => sm + z.x, 0) / cc.pts.length; cc.y = cc.pts.reduce((sm, z) => sm + z.y, 0) / cc.pts.length; }
           else cl.push({ x: q.x, y: q.y, pts: [q] });
         }
         cl.sort((a, b) => b.pts.length - a.pts.length);
-        const spots = cl.filter((c) => c.pts.length >= 2);
-        const covered = spots.reduce((s, c) => s + c.pts.length, 0) / pts.length;
-        const near = spots.map((c) => ({ c, d: Math.hypot(here[1] - c.x, here[2] - c.y) })).sort((a, b) => a.d - b.d)[0];
+        const spots = cl.filter((z) => z.pts.length >= 2);
+        const covered = spots.reduce((sm, z) => sm + z.pts.length, 0) / pts.length;
+        const near = spots.map((z) => ({ c: z, d: Math.hypot(here[1] - z.x, here[2] - z.y) })).sort((a, b) => a.d - b.d)[0];
         const status = !spots.length || covered < 0.7 || spots.length > 3 ? 'varies' : near.d <= R ? 'same' : 'diff';
-        // the pull that best shows the usual movement: the one closest to the centre of the usual spot nearest
-        // to where the player was (its real movement is replayed as a ghost, not an average of several pulls)
-        let model = null;
+        // the model pull for the ghost: closest to the spot's centre, and not standing in an AoE that went off
+        // in this pull at that moment (a last guard against a wrong layout match)
+        let model = null, unsafe = false;
         if (near && status !== 'varies') {
-          const q = near.c.pts.slice().sort((a, b) => Math.hypot(a.x - near.c.x, a.y - near.c.y) - Math.hypot(b.x - near.c.x, b.y - near.c.y))[0];
-          model = { pull: q.pull, t: q.t };
+          const cand = near.c.pts.slice().sort((a, b) => Math.hypot(a.x - near.c.x, a.y - near.c.y) - Math.hypot(b.x - near.c.x, b.y - near.c.y));
+          for (const q of cand) {
+            if (o.avoidable && hitByAvoidable(an, T, q.x, q.y, o)) { unsafe = true; continue; }
+            model = { pull: q.pull, t: q.t, g: q.g };
+            break;
+          }
         }
-        res.position = { status, n: pts.length, cur: { x: here[1], y: here[2] }, pts, model,
-          spots: spots.map((c) => ({ x: c.x, y: c.y, n: c.pts.length })), dist: near ? near.d : null,
+        res.position = { status, n: pts.length, cur: { x: here[1], y: here[2] }, pts, model, center: c, layout, unsafe: unsafe && !model,
+          spots: spots.map((z) => ({ x: z.x, y: z.y, n: z.pts.length })), dist: near ? near.d : null,
           usual: near ? { x: near.c.x, y: near.c.y } : null };
       }
     }
@@ -1564,7 +1680,7 @@
     return { pct: Math.min(1, covered / usable), usable, covered, n: P.gcds.filter((g) => g.t >= a && g.t < b).length };
   }
 
-  const api = { CHANNEL_FX, supportUses, advise, PARTY_MIT, backfill, GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
+  const api = { CHANNEL_FX, supportUses, advise, PARTY_MIT, xform, backfill, GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WipeScope = api;
 })(typeof window !== 'undefined' ? window : globalThis);

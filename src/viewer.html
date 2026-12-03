@@ -1925,7 +1925,8 @@ function renderAdv() {
   const rootI = a.root && a.root.death ? deaths.findIndex((d) => d.id === a.root.death.id && d.t === a.root.death.t) : -1;
   const di = advDeath !== null && deaths[advDeath] ? advDeath : Math.max(0, rootI);
   const d = deaths[di];
-  const r = WS.advise(p, a, d, { recastOf, shapes: DB.shapes, pulls: state.pulls, analyses: state.analyses });
+  const r = WS.advise(p, a, d, { recastOf, shapes: DB.shapes, pulls: state.pulls, analyses: state.analyses,
+    avoidable: (id) => !!(DB.oopsy[id] && /Warn|Fail/.test(DB.oopsy[id].cat)) });
   advCur = r;
   const who = posName(p, r.id), N = (v) => Math.round(v).toLocaleString();
   const chip = (id) => { const j = p.jobs[id] || '?'; return `<i class="jchip" style="background:${COLORS[roleOf(j)]}">${esc(jobKana(j))}</i>`; };
@@ -1943,11 +1944,17 @@ function renderAdv() {
         : '<div class="note">使える状態のパーティ軽減はありませんでした。</div>'}
       <div class="note">「耐えた」はその1つだけを足した計算です。％は目安で、物理・魔法の違いは考えていません。</div></section>` : '';
   const pos = r.position;
-  const posTxt = !pos ? '' : pos.status === 'same' ? `いつもの位置にいました（このギミックを生き残った ${pos.n} トライと比べて${pos.spots.length > 1 ? `。いつもは ${pos.spots.length} か所のどれか` : ''}）。位置の問題ではなさそうです。`
-    : pos.status === 'diff' ? `いつもの位置から <b class="t">${pos.dist.toFixed(1)}m</b> 離れていました（生き残った ${pos.n} トライと比べて）。`
-    : pos.status === 'varies' ? `トライごとに位置がばらばらで、比べられませんでした（ランダム要素のあるギミックの可能性）。`
-    : `比べられる他のトライがありません（同じギミックを生き残ったトライが2回以上必要です）。`;
-  const ghost = pos && pos.model ? `<p class="ghostnote">フィールドに、#${pos.model.pull} のトライでの動きを<b>金色の点線（いつもの動き）</b>で重ねています。実線は今回の動きです（死亡の ${GH_BEFORE / 1000} 秒前から）。</p>
+  const L = pos && pos.layout;
+  // which pulls were compared: same layout of enemy AoEs / casts / adds (turned or mirrored to match), same head markers
+  const basis = !L ? '' : `敵の範囲・詠唱・雑魚の配置が同じ ${pos.n} トライ${L.turned ? `（うち ${L.turned} 回は回転・反転して合わせた）` : ''}と比べています`
+    + (L.skippedLayout || L.skippedMarks ? `。配置が違う ${L.skippedLayout} トライ${L.skippedMarks ? `・頭上マーカーが違う ${L.skippedMarks} トライ` : ''}は除外` : '') + '。';
+  const posTxt = !pos ? '' : pos.status === 'same' ? `いつもの位置にいました${pos.spots.length > 1 ? `（いつもは ${pos.spots.length} か所のどれか）` : ''}。位置の問題ではなさそうです。<br><span class="note">${basis}</span>`
+    : pos.status === 'diff' ? `いつもの位置から <b class="t">${pos.dist.toFixed(1)}m</b> 離れていました。<br><span class="note">${basis}</span>`
+    : pos.status === 'varies' ? `配置をそろえても、トライごとに位置がばらばらで比べられませんでした（担当がランダムに決まるギミックの可能性）。<br><span class="note">${basis}</span>`
+    : `比べられる他のトライがありません。同じ配置でこのギミックを生き残ったトライが2回以上必要です${L && (L.skippedLayout || L.skippedMarks) ? `（配置が違う ${L.skippedLayout} トライ${L.skippedMarks ? `・頭上マーカーが違う ${L.skippedMarks} トライ` : ''}を除外）` : ''}。`;
+  const turned = pos && pos.model && (pos.model.g.k || pos.model.g.m) ? `（今回の配置に合わせて${pos.model.g.k ? `${pos.model.g.k * 45}°回転` : ''}${pos.model.g.k && pos.model.g.m ? '・' : ''}${pos.model.g.m ? '左右反転' : ''}）` : '';
+  const ghost = pos && pos.unsafe ? `<p class="ghostnote note">いつもの動きを今回の配置に重ねると避けるべき範囲に入ってしまうため、いつもの動きは表示していません。</p>`
+    : pos && pos.model ? `<p class="ghostnote">フィールドに、#${pos.model.pull} のトライでの動き${turned}を<b>金色の点線（いつもの動き）</b>で重ねています。実線は今回の動きです（死亡の ${GH_BEFORE / 1000} 秒前から）。</p>
       <button type="button" id="advPlay" class="advplay">動きを比べる（${fmt(Math.max(0, r.t - 8000))} から再生）</button>` : '';
   const posSec = pos ? `<section class="asec"><h3>本来いるべき位置 <span class="atag">他のトライから推測</span></h3><p>${posTxt}</p>${ghost}</section>` : '';
   const mech = r.mech ? `<section class="asec"><h3>ギミックの種類 <span class="atag">ログから推測</span></h3><p>${esc(r.ability)}：${esc([r.mech.kind, r.mech.shape].filter(Boolean).join('・') || `${r.mech.hits}人に命中`)}<br>
@@ -1978,7 +1985,8 @@ function drawAdvGhost(p, t) {
   }
   const m = pos.model && state.pulls.find((x) => x.index === pos.model.pull);
   const arr = m && m.pos[r.id];
-  const gNow = arr ? posAt(arr, pos.model.t + o) : null;
+  const turn = (q) => { if (!q) return null; const [x, y] = WS.xform(pos.model.g, pos.center, q.x, q.y); return { x, y }; };
+  const gNow = arr ? turn(posAt(arr, pos.model.t + o)) : null;
   if (pos.spots && pos.spots.length && o > -6000) {
     // the spot's own label, unless the ghost is standing on it (its label says the same)
     const s0 = pos.usual || pos.spots[0];
@@ -1988,18 +1996,18 @@ function drawAdvGhost(p, t) {
     }
   }
   if (arr) {
-    const path = (a, base, dash, col, alpha) => {
+    const path = (a, base, dash, col, alpha, f) => {
       ctx.beginPath(); ctx.setLineDash(dash); ctx.strokeStyle = col; ctx.globalAlpha = alpha; ctx.lineWidth = 2;
       let first = true;
       for (let k = -GH_BEFORE; k <= Math.min(o, GH_AFTER); k += 200) {
-        const q = posAt(a, base + k);
+        const q = f(posAt(a, base + k));
         if (!q) continue;
         if (first) { ctx.moveTo(X(q.x), Y(q.y)); first = false; } else ctx.lineTo(X(q.x), Y(q.y));
       }
       ctx.stroke();
     };
-    path(p.pos[r.id], r.t, [], COLORS[roleOf(p.jobs[r.id])], 0.55);
-    path(arr, pos.model.t, [5, 4], CV.accent, 0.9);
+    path(p.pos[r.id], r.t, [], COLORS[roleOf(p.jobs[r.id])], 0.55, (q) => q);
+    path(arr, pos.model.t, [5, 4], CV.accent, 0.9, turn);
     const g = gNow, q = posAt(p.pos[r.id], t), GR = Math.max(13, L(1.2));
     if (g) {
       if (q && Math.hypot(q.x - g.x, q.y - g.y) > 2) {
