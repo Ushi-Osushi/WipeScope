@@ -2633,6 +2633,12 @@ document.querySelectorAll('#mtabs button').forEach((b) => (b.onclick = () => set
   const end = () => { drag = null; thumb.classList.remove('on'); };
   track.addEventListener('pointerup', end);
   track.addEventListener('pointercancel', end);
+  // iPhone (Safari / Chrome on iOS) ignores touch-action on this rail and starts its own page scroll as well,
+  // so the page fought between the two. Cancelling the touch itself stops Safari scrolling while the rail is touched
+  // (the ▲▼ buttons keep their taps).
+  const noNative = (ev) => { if (!ev.target.closest('button')) ev.preventDefault(); };
+  rail.addEventListener('touchstart', noNative, { passive: false });
+  rail.addEventListener('touchmove', (ev) => ev.preventDefault(), { passive: false });
   update();
 })();
 setTab('info');
