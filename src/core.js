@@ -1351,7 +1351,7 @@
     'Radiant Aegis', 'Improvisation', 'Improvised Finish', 'Second Wind', 'Bloodbath', "Nature's Minne", 'Curing Waltz',
   ]);
   // heals that work over time or later (no heal number when used)
-  const SUP_HEAL = new Set(['マントラ', 'セラフィズム', 'クラーシス', 'ゾーエ', '地神のミンネ', 'Mantra', 'Seraphism', 'Krasis', 'Zoe', "Nature's Minne",
+  const SUP_HEAL = new Set(['マクロコスモス', 'Macrocosmos', 'リタージー・オブ・ベル', 'Liturgy of the Bell', 'マントラ', 'セラフィズム', 'クラーシス', 'ゾーエ', '地神のミンネ', 'Mantra', 'Seraphism', 'Krasis', 'Zoe', "Nature's Minne",
     'リジェネ', 'メディカラ', '光の囁き', 'アサイラム', 'アーサリースター', 'リタージー・オブ・ベル', 'マクロコスモス',
     'ホロスコープ', 'アスペクト・ベネフィク', 'フィジス', 'フィジスII', 'オーロラ', 'エーテルパクト', 'シナストリー', 'カルディア', 'フィロソフィア',
     'Regen', 'Whispering Dawn', 'Asylum', 'Earthly Star', 'Liturgy of the Bell', 'Macrocosmos', 'Horoscope', 'Aspected Benefic',
@@ -1528,8 +1528,10 @@
       if (!o.all && (aa || avoid)) continue;
       const hits = g.hits.filter((h) => party.has(h.tgt) && h.dmg > 0 && h.mhp);
       if (!hits.length) continue;
-      const ev = events.find((e) => e.name === g.name && Math.abs(e.t - g.t) <= 1000);
-      if (ev) ev.hits.push(...hits); else events.push({ t: g.t, id: g.id, name: g.name, hits: [...hits], aa, avoid });
+      // copies of one mechanic going off together (or in a quick ripple) are one event
+      const ev = events.find((e) => e.name === g.name && g.t >= e.t - 1000 && g.t - e.last <= 1500);
+      if (ev) { ev.hits.push(...hits); ev.last = Math.max(ev.last, g.t); ev.t = Math.min(ev.t, g.t); ev.srcs.add(g.src); }
+      else events.push({ t: g.t, last: g.t, id: g.id, name: g.name, hits: [...hits], aa, avoid, srcs: new Set([g.src]) });
     }
     const out = [];
     for (const ev of events) {
@@ -1642,8 +1644,10 @@
       for (const c of pull.casts) {
         if (!c.dur || c.dur < 2 || isAuto(c.name)) continue;
         const end = c.t + c.dur * 1000;
-        if (rows.some((r) => r.name === c.name && Math.abs(r.t - end) < 4000)) continue;   // the attack's own row stands for it
-        rows.push({ t: end, id: c.id, name: c.name, kind: 'cast', tg: [], cells: {} });
+        if (rows.some((r) => r.kind !== 'cast' && r.name === c.name && Math.abs(r.t - end) < 4000)) continue;   // the attack's own row stands for it
+        const same = rows.find((r) => r.kind === 'cast' && r.name === c.name && Math.abs(r.t - end) <= 1500);
+        if (same) { same.copies++; continue; }
+        rows.push({ t: end, id: c.id, name: c.name, kind: 'cast', tg: [], cells: {}, copies: 1 });
       }
       rows.sort((a, b) => a.t - b.t);
     }
@@ -1651,7 +1655,8 @@
     for (const u of supportUses(pull)) {
       // attacks that heal only their user (Soul Eater, Holy Spirit …) only when asked; ones that heal others
       // (Earthly Star, Pneuma …) are part of the healing plan
-      if (u.atk && !o.attacks && (u.h || []).every(([tg]) => tg === u.src)) continue;
+      // (an attack that is on the list for what it sets up, like Macrocosmos, heals nobody right away: it stays)
+      if (u.atk && !o.attacks && u.h && u.h.length && u.h.every(([tg]) => tg === u.src)) continue;
       const next = hits.find((r) => r.t >= u.t - 300);
       let prev = null;
       for (const r of hits) if (r.t < u.t - 300) prev = r; else break;
@@ -1695,7 +1700,7 @@
         const s = supAt(u.src, u.name, u.t), row = T(u.id);
         // gcd / ogcd from the game data; sup = what it does for the party (mit / heal / boss), when it is on that list
         u.kind = row && row[1] && !u.pet ? 'gcd' : 'ogcd';
-        if (s) { u.sup = s.kind; if (s.atk && (s.h || []).every(([tg]) => tg === u.src)) u.selfAtk = 1; }
+        if (s) { u.sup = s.kind; if (s.atk && s.h && s.h.length && s.h.every(([tg]) => tg === u.src)) u.selfAtk = 1; }
         if (row && row[1] && !u.pet) {
           // a spell: listed at the second its cast began
           const c = (pull.pcasts || []).filter((x) => x.src === u.src && x.id === u.id && x.t <= u.t && x.t >= u.t - (x.dur || 0) * 1000 - 1500).pop();
@@ -1712,10 +1717,14 @@
     const rows = [];
     for (let s = first; s <= last; s++) rows.push({ s, t: s * 1000, enemy: [], cells: {}, taken: {}, died: [] });
     const at = (t) => rows[Math.min(rows.length - 1, Math.max(0, sec(t) - first))];
-    for (const c of casts) at(c.t).enemy.push({ type: 'cast', name: c.name, dur: c.dur, off: c.t % 1000 });
+    // the same cast by several enemies in one second: one entry with how many
+    for (const c of casts) {
+      const r = at(c.t), same = r.enemy.find((e) => e.type === 'cast' && e.name === c.name);
+      if (same) same.copies++; else r.enemy.push({ type: 'cast', name: c.name, dur: c.dur, copies: 1 });
+    }
     for (const h of hits) {
       const r = at(h.t);
-      r.enemy.push({ type: 'hit', name: h.name, kind: h.kind, n: h.n, dmgMax: h.dmgMax, verdict: h.verdict, debuff: h.debuff });
+      r.enemy.push({ type: 'hit', name: h.name, kind: h.kind, n: h.n, dmgMax: h.dmgMax, verdict: h.verdict, debuff: h.debuff, dt: h.dt, avoid: h.avoid });
       for (const x of h.targets) (r.taken[x.id] = r.taken[x.id] || []).push({ name: h.name, kind: h.kind, d: x.dmg, after: Math.max(0, x.after), mhp: x.mhp, died: x.died || x.after <= 0 });
     }
     for (const u of acts.sort((a, b) => a.t - b.t)) {
@@ -1723,6 +1732,22 @@
       (r.cells[u.src] = r.cells[u.src] || []).push({ name: u.name, kind: u.kind, sup: u.sup || '', selfAtk: !!u.selfAtk, dmg: u.dmg, heal: u.heal, pet: u.pet, cast: u.cast || 0, ms: u.t - r.t });
     }
     for (const d of deaths) if (pull.party.includes(d.id)) at(d.t).died.push(d.id);
+    // debuffs the enemies put on the party (mechanic debuffs, not vulnerability-up and the like), and the moment a
+    // timed one ran out on its own (where many mechanics go off)
+    const NOISE = /被.*ダメージ(増加|上昇)|与ダメージ低下|Vulnerability|Damage Down|衰弱|Weakness|Brink of Death/;
+    const st = (pull.status || []).filter((x) => x.enemy && pull.party.includes(x.tgt) && !NOISE.test(x.name));
+    const addEv = (t, type, name, extra) => {
+      const r = at(t), same = r.enemy.find((e) => e.type === type && e.name === name);
+      if (same) same.n++; else r.enemy.push(Object.assign({ type, name, n: 1 }, extra));
+    };
+    for (const x of st) {
+      if (!x.on || !(x.dur >= 3)) continue;
+      addEv(x.t, 'debuff', x.name, { dur: x.dur >= 9000 ? 0 : x.dur });
+      if (x.dur >= 9000) continue;
+      const due = x.t + x.dur * 1000;
+      const off = st.find((y) => !y.on && y.tgt === x.tgt && y.name === x.name && y.t >= x.t);
+      if (off ? Math.abs(off.t - due) <= 1000 : due <= (pull.end || 0)) addEv(off ? off.t : due, 'expire', x.name, {});
+    }
     return { rows, full };
   }
 

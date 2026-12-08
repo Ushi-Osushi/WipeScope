@@ -563,3 +563,16 @@ body.view-mtab .stage, body.view-mtab .lanes { display: none !important; }
 .mtable small.vc { display: block; color: var(--faint); font-size: 10.5px; white-space: nowrap; }
 .mtable.sum .jchip + .jchip { margin-left: 2px; }
 .mtview.m-sum .mt-noSum { display: none; }
+.mtview:not(.m-sec) .mt-secOnly { display: none; }
+.mtppl { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 12px 8px; border-bottom: 1px solid var(--line); }
+.mtppl:empty { display: none; }
+.mtppl .lbl { font-size: 11px; color: var(--faint); margin-right: 2px; }
+.mtppl button { height: 26px; padding: 0 8px; font-size: 12px; border: 1px solid var(--line-2); background: transparent; color: var(--faint); display: inline-flex; align-items: center; gap: 4px; }
+.mtppl button.on { color: var(--ink); border-color: var(--accent); background: var(--hover); }
+.mtppl .mtp:not(.on) { text-decoration: line-through; opacity: .6; }
+.mtppl .mtp b { font-family: var(--num); }
+.mtppl .mtall { color: var(--dim); }
+@media print { body.view-mtab .mtppl { display: none !important; } }
+.mtx { margin-left: 4px; font: 700 11px var(--num); color: var(--accent); }
+.mte.deb { color: var(--cv-debuff-line); }
+.mte.exp { color: var(--warn); font-weight: 700; }
