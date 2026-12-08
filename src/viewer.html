@@ -55,7 +55,13 @@
         <b id="mtTitle"></b><span class="sp"></span>
         <label class="ck"><input type="checkbox" id="mtHeal" checked> 回復</label>
         <label class="ck" title="ソウルイーター・ホーリースピリットなど、攻撃と同時に自分だけを回復する技（アーサリースター・プネウマのように周りも回復するものは常に表示）"><input type="checkbox" id="mtAtk"> 攻撃と同時の自己回復</label>
-        <label class="ck" title="全体攻撃・タンク強攻撃以外の、詠唱のあるギミックも行として表示します"><input type="checkbox" id="mtCasts"> ほかのギミック</label>
+        <span class="mtkinds" title="表示する行の種類">
+          <label class="ck"><input type="checkbox" data-k="raid" checked> 全体</label>
+          <label class="ck"><input type="checkbox" data-k="tb" checked> タンク強攻撃</label>
+          <label class="ck"><input type="checkbox" data-k="aa" checked> AA</label>
+          <label class="ck" title="1〜2人への被弾（散開・避けるべき攻撃など）。デバフで発動したものも含みます"><input type="checkbox" data-k="hit" checked> 個別の被弾</label>
+          <label class="ck" title="ダメージのない、詠唱のあるギミック"><input type="checkbox" data-k="cast" checked> 詠唱のみ</label>
+        </span>
         <button id="mtCopy" title="タブ区切りでコピーします（スプレッドシートに貼り付けられます）">表をコピー</button>
         <button id="mtPrint">印刷</button>
       </div>
@@ -1979,7 +1985,13 @@ $('#posBtn').onclick = openPositions;
 
 // ---------- mitigation table (軽減表): who used which mitigation / heal for each attack, along the timeline ----------
 let mtKey = '';
-const MT_KIND = { raid: '全体', tb: 'タンク強攻撃', cast: '' };
+const MT_KIND = { raid: '全体', tb: 'タンク強攻撃', aa: 'AA', hit: '', cast: '詠唱' };
+const mtShown = () => new Set([...document.querySelectorAll('.mtkinds input:checked')].map((x) => x.dataset.k));
+// the row's kind in words: 全体 / タンク強攻撃 / AA / n人（避けるべき攻撃）, damage type, the debuff that set it off
+function mtKindText(r) {
+  const k = r.kind === 'hit' ? `${r.n}人${r.avoid ? '・避けるべき攻撃' : ''}` : MT_KIND[r.kind];
+  return [k, DT_TXT[r.dt], r.debuff && r.debuff.length ? 'デバフ：' + r.debuff.join('・') : ''].filter(Boolean).join('・');
+}
 function mtColumns(p) {
   const pos = positionsOf(p);
   const order = (id) => { const i = POS_LIST.indexOf(pos[id]); return i < 0 ? 99 : i; };
@@ -1990,14 +2002,17 @@ function mtColumns(p) {
 function mtData(p) {
   const a = state.analyses[state.pulls.indexOf(p)];
   if (!a) return null;
-  return WS.mitTable(p, a, DB, { casts: $('#mtCasts').checked, attacks: $('#mtAtk').checked });
+  const t = WS.mitTable(p, a, DB, { casts: true, attacks: $('#mtAtk').checked });
+  const shown = mtShown();
+  t.rows = t.rows.filter((r) => shown.has(r.kind));
+  return t;
 }
 const mtOff = (ms) => { const s = Math.round(ms / 1000); return s === 0 ? '±0' : s < 0 ? '−' + -s : '+' + s; };
 function renderMtab() {
   if (state.view !== 'mtab') return;
   const p = state.pulls[state.sel];
   if (!p) return;
-  const key = [state.sel, state.anon, namesState, pactState, posVersion, Object.keys(DB.shapes).length, $('#mtCasts').checked, $('#mtAtk').checked, $('#mtHeal').checked].join('|');
+  const key = [state.sel, state.anon, namesState, pactState, posVersion, Object.keys(DB.shapes).length, [...mtShown()].join(), $('#mtAtk').checked, $('#mtHeal').checked].join('|');
   if (key === mtKey) return;
   mtKey = key;
   const data = mtData(p);
@@ -2018,13 +2033,14 @@ function renderMtab() {
     }).join('');
     const verdict = r.verdict ? `<span class="mrbadge">${MR_TXT[r.verdict]}</span>` : '';
     return `<tr class="mtr k-${r.kind}${r.verdict ? ' v-' + r.verdict : ''}" data-t="${r.t}"><td class="t">${fmt(r.t).replace(/\.\d$/, '')}</td>
-      <td class="nm">${esc(r.name)}<small>${MT_KIND[r.kind]}${DT_TXT[r.dt] ? '・' + DT_TXT[r.dt] : ''}</small></td><td>${verdict}</td>${cells}</tr>`;
+      <td class="nm">${esc(r.name)}<small>${esc(mtKindText(r))}</small></td><td>${verdict}</td>${cells}</tr>`;
   }).join('');
   $('#mtWrap').innerHTML = `<table class="mtable"><thead>${head}</thead><tbody>${body}</tbody></table>`;
-  $('#mtNote').innerHTML = `各マスは、その攻撃に向けて使った軽減（■）・敵へのデバフ（▼）・回復（●）と、攻撃からの秒数（−は攻撃の前）。軽減は次の攻撃に、攻撃の直後の回復はその攻撃に入れています（30秒以上前のものは入れていません${data.unplaced ? `。入らなかった使用 ${data.unplaced} 件` : ''}）。判定は「軽減・ヒール」タブと同じです。行をクリックすると、その時点の「軽減・ヒール」タブを開きます。列の並びは「ポジション」の設定（未設定なら自動の割り当て）です。${p._source === 'fflogs' ? '<br>FF Logs のデータはこのブラウザの中だけで使い、共有やナレッジには入れません。' : ''}`;
+  $('#mtNote').innerHTML = `行は敵から受けたダメージをギミックごとに分けたもの（全体攻撃・タンク強攻撃・AA・個別の被弾・デバフで発動したもの）と、詠唱のみのギミックです。各マスは、その攻撃に向けて使った軽減（■）・敵へのデバフ（▼）・回復（●）と、攻撃からの秒数（−は攻撃の前）。軽減は次の全体攻撃・タンク強攻撃に、攻撃の直後の回復はその攻撃に（1〜2人への回復は、その人が直前に受けた攻撃に）入れています（30秒以上前のものは入れていません${data.unplaced ? `。入らなかった使用 ${data.unplaced} 件` : ''}）。判定は「軽減・ヒール」タブと同じです。行をクリックすると、その時点の「軽減・ヒール」タブを開きます。列の並びは「ポジション」の設定（未設定なら自動の割り当て）です。${p._source === 'fflogs' ? '<br>FF Logs のデータはこのブラウザの中だけで使い、共有やナレッジには入れません。' : ''}`;
   $('#mtWrap').querySelectorAll('.mtr').forEach((tr) => (tr.onclick = () => { setView('sup'); unfollow(); seek(Math.max(0, +tr.dataset.t - 2000)); }));
 }
-['mtCasts', 'mtAtk', 'mtHeal'].forEach((id) => ($('#' + id).onchange = () => { mtKey = ''; renderMtab(); }));
+['mtAtk', 'mtHeal'].forEach((id) => ($('#' + id).onchange = () => { mtKey = ''; renderMtab(); }));
+document.querySelectorAll('.mtkinds input').forEach((x) => (x.onchange = () => { mtKey = ''; renderMtab(); }));
 // the table as tab-separated text (paste into a spreadsheet)
 $('#mtCopy').onclick = async () => {
   const p = state.pulls[state.sel], data = p && mtData(p);
@@ -2033,7 +2049,7 @@ $('#mtCopy').onclick = async () => {
   if (cols.length && cols[cols.length - 1].lb && !data.rows.some((r) => r.cells[p.lb])) cols.pop();
   const lines = [['時刻', 'ギミック', '種類', '判定', ...cols.map((c) => (c.lb ? 'LB リミットブレイク' : `${c.lab ? c.lab + ' ' : ''}${jobName(p, c.id)}`))].join('\t')];
   for (const r of data.rows) {
-    lines.push([fmt(r.t).replace(/\.\d$/, ''), r.name, MT_KIND[r.kind] + (DT_TXT[r.dt] ? '・' + DT_TXT[r.dt] : ''), r.verdict ? MR_TXT[r.verdict] : '',
+    lines.push([fmt(r.t).replace(/\.\d$/, ''), r.name, mtKindText(r), r.verdict ? MR_TXT[r.verdict] : '',
       ...cols.map((c) => (r.cells[c.id] || []).filter((x) => heal || x.kind !== 'heal').map((x) => `${x.name}(${mtOff(x.off)})`).join(' / '))].join('\t'));
   }
   try { await navigator.clipboard.writeText(lines.join('\n')); toast('軽減表をコピーしました（スプレッドシートに貼り付けられます）'); } catch (e) { toast('コピーできませんでした'); }

@@ -1515,17 +1515,21 @@
   // everyone would still have had SPARE left without it
   const TIGHT = 0.1, SPARE = 0.25;
 
-  function mitReport(pull, an, db) {
+  // opts.all: every enemy hit on the party, not only party-wide attacks and tankbusters — auto-attacks, hits on
+  // one or two people (spreads, AoEs to dodge) and damage set off by a debuff, each as its own row
+  function mitReport(pull, an, db, opts) {
+    const o = opts || {};
     const shapes = (db && db.shapes) || {}, oopsy = (db && db.oopsy) || {};
     const party = new Set(pull.party);
     // enemy attacks that landed on the party: same name within 1 s counts as one (split stacks, 8 circles …)
     const events = [];
     for (const g of an.groups) {
-      if (isAuto(g.name) || (oopsy[g.id] && /Warn|Fail/.test(oopsy[g.id].cat))) continue;
+      const aa = isAuto(g.name), avoid = !!(oopsy[g.id] && /Warn|Fail/.test(oopsy[g.id].cat));
+      if (!o.all && (aa || avoid)) continue;
       const hits = g.hits.filter((h) => party.has(h.tgt) && h.dmg > 0 && h.mhp);
       if (!hits.length) continue;
       const ev = events.find((e) => e.name === g.name && Math.abs(e.t - g.t) <= 1000);
-      if (ev) ev.hits.push(...hits); else events.push({ t: g.t, id: g.id, name: g.name, hits: [...hits] });
+      if (ev) ev.hits.push(...hits); else events.push({ t: g.t, id: g.id, name: g.name, hits: [...hits], aa, avoid });
     }
     const out = [];
     for (const ev of events) {
@@ -1535,8 +1539,9 @@
       const hs = [...by.values()];
       const tanks = hs.every((h) => ROLE[pull.jobs[h.tgt]] === 'tank');
       const big = hs.some((h) => h.dmg >= h.mhp * 0.1);
-      // party-wide (3+ people) or a tankbuster (only tanks, ≥ 35% of max HP)
-      if (!big || !(hs.length >= 3 || (tanks && hs.some((h) => h.dmg >= h.mhp * 0.35)))) continue;
+      // party-wide (3+ people), a tankbuster (only tanks, ≥ 35% of max HP), an auto-attack, or a hit on one or two
+      const kind = ev.aa ? 'aa' : hs.length >= 3 && !ev.avoid ? 'raid' : tanks && hs.some((h) => h.dmg >= h.mhp * 0.35) && !ev.avoid ? 'tb' : 'hit';
+      if (!o.all && (!big || (kind !== 'raid' && kind !== 'tb'))) continue;
       const dt = shapes[ev.id] && shapes[ev.id].dt || 0;
       const targets = hs.map((h) => {
         const smp = sampleAt(pull.pos[h.tgt], h.t - 1);
@@ -1555,6 +1560,10 @@
       if (targets.every((x) => x.dmg >= x.mhp * 3)) continue;
       const minRate = Math.min(...targets.map((x) => x.after / x.mhp));
       const invuln = targets.some((x) => x.mits.some((m) => m.p >= 100));
+      // set off by a debuff: a timed enemy debuff (≥ 5 s) on the person ran out right at the hit (時間圧縮 and the like);
+      // vulnerability-up and the like that merely end at the same moment are not it
+      const debuff = [...new Set(targets.flatMap((x) => pull.status.filter((st) => st.tgt === x.id && st.enemy && st.on && st.dur >= 5
+        && Math.abs(st.t + st.dur * 1000 - x.t) <= 1500 && !/被.*ダメージ(増加|上昇)|Vulnerability|浮遊|拘束/.test(st.name)).map((st) => st.name)))];
       const dead = targets.filter((x) => x.died || x.after <= 0);
       // the same mitigation counted once, with how many of the targets it covered
       const mitMap = new Map();
@@ -1570,16 +1579,18 @@
         const w = dead.sort((a, b) => a.after / a.mhp - b.after / b.mhp)[0];
         need = { id: w.id, pct: Math.ceil((1 - (w.hp + w.shield) / w.dmg) * 1000) / 10, barrier: w.dmg - w.hp - w.shield + 1 };
       } else if (minRate < TIGHT) verdict = 'tight';
-      out.push({ t: ev.t, id: ev.id, name: ev.name, dt, n: targets.length, tankbuster: tanks && targets.length <= 2, targets, mits, mitAvg, shieldAvg,
+      out.push({ t: ev.t, id: ev.id, name: ev.name, dt, n: targets.length, kind, tankbuster: kind === 'tb', avoid: ev.avoid, debuff, targets, mits, mitAvg, shieldAvg,
         minRate, dmgMin: Math.min(...targets.map((x) => x.dmg)), dmgMax: Math.max(...targets.map((x) => x.dmg)), verdict, need, spare: [] });
     }
     out.sort((a, b) => a.t - b.t);
     // attacks less than CHAIN apart are judged together: a mitigation taken away raises the damage of every hit
     // in the chain, and the extra HP lost carries over to the later hits
+    // (only party-wide attacks and tankbusters chain; auto-attacks and small hits are judged one by one)
     const CHAIN = 4000, chains = [];
+    let open = null;
     for (const e of out) {
-      const c = chains[chains.length - 1];
-      if (c && e.t - c[c.length - 1].t <= CHAIN) c.push(e); else chains.push([e]);
+      if (e.kind !== 'raid' && e.kind !== 'tb') { chains.push([e]); continue; }
+      if (open && e.t - open[open.length - 1].t <= CHAIN) open.push(e); else { open = [e]; chains.push(open); }
     }
     for (const c of chains) {
       const settled = c.some((e) => e.verdict);
@@ -1621,15 +1632,16 @@
   // next one, to that attack (recovery). off = ms from the attack (minus = before it).
   function mitTable(pull, an, db, opts) {
     const o = opts || {};
-    const rows = mitReport(pull, an, db).map((e) => ({ t: e.t, id: e.id, name: e.name, kind: e.tankbuster ? 'tb' : 'raid', dt: e.dt, n: e.n,
-      verdict: e.verdict, minRate: e.minRate, cells: {} }));
-    const hits = rows.slice();
+    const rows = mitReport(pull, an, db, { all: true }).map((e) => ({ t: e.t, id: e.id, name: e.name, kind: e.kind, dt: e.dt, n: e.n,
+      avoid: e.avoid, debuff: e.debuff, tg: e.targets.map((x) => x.id), verdict: e.verdict, minRate: e.minRate, cells: {} }));
+    // mitigation is planned for the big attacks: party-wide attacks and tankbusters
+    const hits = rows.filter((r) => r.kind === 'raid' || r.kind === 'tb');
     if (o.casts) {
       for (const c of pull.casts) {
         if (!c.dur || c.dur < 2 || isAuto(c.name)) continue;
         const end = c.t + c.dur * 1000;
         if (rows.some((r) => r.name === c.name && Math.abs(r.t - end) < 4000)) continue;   // the attack's own row stands for it
-        rows.push({ t: end, id: c.id, name: c.name, kind: 'cast', cells: {} });
+        rows.push({ t: end, id: c.id, name: c.name, kind: 'cast', tg: [], cells: {} });
       }
       rows.sort((a, b) => a.t - b.t);
     }
@@ -1642,7 +1654,12 @@
       let prev = null;
       for (const r of hits) if (r.t < u.t - 300) prev = r; else break;
       let row = null;
-      if (u.kind === 'heal' && prev && u.t - prev.t <= 6000 && (!next || next.t - u.t > 8000)) row = prev;
+      // a heal on one or two people right after they were hit (an auto-attack, a spread …) answers that hit
+      const healed = (u.h || []).map(([tg]) => tg);
+      const answer = u.kind === 'heal' && healed.length && healed.length <= 2
+        ? [...rows].reverse().find((r) => r.kind !== 'cast' && r.t <= u.t + 300 && u.t - r.t <= 4000 && r.tg.some((id) => healed.includes(id))) : null;
+      if (answer && answer.kind !== 'raid' && answer.kind !== 'tb') row = answer;
+      else if (u.kind === 'heal' && prev && u.t - prev.t <= 6000 && (!next || next.t - u.t > 8000)) row = prev;
       else if (next && next.t - u.t <= 30000) row = next;
       else if (prev && u.t - prev.t <= 10000) row = prev;
       if (!row) { unplaced++; continue; }

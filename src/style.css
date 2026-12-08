@@ -532,3 +532,6 @@ body.view-mtab .stage, body.view-mtab .lanes { display: none !important; }
   body.view-mtab .mtable { font-size: 10px; color: #000; }
   body.view-mtab .mtable * { color: #000 !important; }
 }
+.mtkinds { display: inline-flex; gap: 10px; flex-wrap: wrap; padding: 0 6px; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+.mtr.k-aa td, .mtr.k-hit td { padding-top: 3px; padding-bottom: 3px; }
+.mtr.k-aa td.nm { font-weight: 400; color: var(--dim); }
