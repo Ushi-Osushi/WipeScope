@@ -1633,7 +1633,9 @@
   function mitTable(pull, an, db, opts) {
     const o = opts || {};
     const rows = mitReport(pull, an, db, { all: true }).map((e) => ({ t: e.t, id: e.id, name: e.name, kind: e.kind, dt: e.dt, n: e.n,
-      avoid: e.avoid, debuff: e.debuff, tg: e.targets.map((x) => x.id), verdict: e.verdict, minRate: e.minRate, cells: {} }));
+      avoid: e.avoid, debuff: e.debuff, tg: e.targets.map((x) => x.id), verdict: e.verdict, minRate: e.minRate, dmgMax: e.dmgMax, cells: {},
+      // damage each person took (logged amount, a barrier's share included) and the HP left after it
+      dmg: Object.fromEntries(e.targets.map((x) => [x.id, { d: x.dmg, after: Math.max(0, x.after), mhp: x.mhp, shield: x.shield, died: x.died || x.after <= 0 }])) }));
     // mitigation is planned for the big attacks: party-wide attacks and tankbusters
     const hits = rows.filter((r) => r.kind === 'raid' || r.kind === 'tb');
     if (o.casts) {
@@ -1667,6 +1669,63 @@
     }
     return { rows, unplaced };
   }
+  // ---- second by second (1秒ごと): what everyone pressed, what the enemies cast, what landed ----
+  // One row per second of the pull. With the full action record (ACT host, FF Logs) every action is listed,
+  // GCDs at the moment the cast began; with only the shared mitigation list (members of a share), that list.
+  // kind: gcd / ogcd / mit / heal / boss (a debuff on the enemy). dmg = damage dealt, heal = HP restored.
+  function secTable(pull, an, db, opts) {
+    const o = opts || {}, table = o.table || null;
+    const T = (id) => (table ? table[normHex(id)] : null);
+    const inParty = (id) => pull.party.includes(id) || (pull.lb && id === pull.lb);
+    const sup = supportUses(pull);
+    const supAt = (src, name, t) => sup.find((u) => u.src === src && u.name === name && Math.abs(u.t - t) <= 150);
+    const acts = [];
+    const full = !!(pull.pacts && pull.pacts.length);
+    if (full) {
+      const byKey = new Map();
+      for (const a of pull.pacts) {
+        if (!inParty(a.src) || isAuto(a.name) || normHex(a.id) === '7') continue;
+        const key = a.seq ? a.src + '#' + a.seq : a.src + '@' + a.t + '|' + a.id;
+        let u = byKey.get(key);
+        if (!u) { u = { t: a.t, src: a.src, id: a.id, name: /^item_/i.test(a.name) ? 'アイテム' : a.name, dmg: 0, heal: 0, pet: !!a.pet }; byKey.set(key, u); acts.push(u); }
+        u.dmg += a.dmg || 0;
+        for (const [, v] of a.heals || []) u.heal += v;
+      }
+      for (const u of acts) {
+        const s = supAt(u.src, u.name, u.t), row = T(u.id);
+        // gcd / ogcd from the game data; sup = what it does for the party (mit / heal / boss), when it is on that list
+        u.kind = row && row[1] && !u.pet ? 'gcd' : 'ogcd';
+        if (s) { u.sup = s.kind; if (s.atk && (s.h || []).every(([tg]) => tg === u.src)) u.selfAtk = 1; }
+        if (row && row[1] && !u.pet) {
+          // a spell: listed at the second its cast began
+          const c = (pull.pcasts || []).filter((x) => x.src === u.src && x.id === u.id && x.t <= u.t && x.t >= u.t - (x.dur || 0) * 1000 - 1500).pop();
+          if (c && u.t - c.t >= 300) { u.cast = u.t - c.t; u.t = c.t; }
+        }
+      }
+    } else for (const u of sup) acts.push({ t: u.t, src: u.src, id: u.id, name: u.name, kind: '', sup: u.kind, dmg: 0, heal: u.heal || 0, pet: !!u.pet });
+    const hits = mitReport(pull, an, db, { all: true });
+    const casts = (pull.casts || []).filter((c) => !isAuto(c.name) && c.dur > 0);
+    const deaths = an.deaths || pull.deaths || [];
+    const sec = (t) => Math.floor(t / 1000);
+    const first = Math.min(0, ...acts.map((u) => sec(u.t)), ...casts.map((c) => sec(c.t)));
+    const last = Math.max(sec(pull.end || 0), ...acts.map((u) => sec(u.t)));
+    const rows = [];
+    for (let s = first; s <= last; s++) rows.push({ s, t: s * 1000, enemy: [], cells: {}, taken: {}, died: [] });
+    const at = (t) => rows[Math.min(rows.length - 1, Math.max(0, sec(t) - first))];
+    for (const c of casts) at(c.t).enemy.push({ type: 'cast', name: c.name, dur: c.dur, off: c.t % 1000 });
+    for (const h of hits) {
+      const r = at(h.t);
+      r.enemy.push({ type: 'hit', name: h.name, kind: h.kind, n: h.n, dmgMax: h.dmgMax, verdict: h.verdict, debuff: h.debuff });
+      for (const x of h.targets) (r.taken[x.id] = r.taken[x.id] || []).push({ name: h.name, kind: h.kind, d: x.dmg, after: Math.max(0, x.after), mhp: x.mhp, died: x.died || x.after <= 0 });
+    }
+    for (const u of acts.sort((a, b) => a.t - b.t)) {
+      const r = at(u.t);
+      (r.cells[u.src] = r.cells[u.src] || []).push({ name: u.name, kind: u.kind, sup: u.sup || '', selfAtk: !!u.selfAtk, dmg: u.dmg, heal: u.heal, pet: u.pet, cast: u.cast || 0, ms: u.t - r.t });
+    }
+    for (const d of deaths) if (pull.party.includes(d.id)) at(d.t).died.push(d.id);
+    return { rows, full };
+  }
+
   // ---- mechanic knowledge (ギミック単位) ----
   // One record per resolution of a mechanic: zone, action, nth time it went off in the pull, the layout of enemy
   // AoEs / casts / adds around it, and for each position label (MT…D4) where that player stood, whether they
@@ -1978,7 +2037,7 @@
     return { pct: Math.min(1, covered / usable), usable, covered, n: P.gcds.filter((g) => g.t >= a && g.t < b).length };
   }
 
-  const api = { CHANNEL_FX, supportUses, advise, mitReport, mitTable, MIT_PCT, PARTY_MIT, xform, mechSamples, autoPositions, pullKey, trackAt, KN_V, backfill, GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
+  const api = { CHANNEL_FX, supportUses, advise, mitReport, mitTable, secTable, MIT_PCT, PARTY_MIT, xform, mechSamples, autoPositions, pullKey, trackAt, KN_V, backfill, GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WipeScope = api;
 })(typeof window !== 'undefined' ? window : globalThis);

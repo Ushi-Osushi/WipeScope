@@ -535,3 +535,31 @@ body.view-mtab .stage, body.view-mtab .lanes { display: none !important; }
 .mtkinds { display: inline-flex; gap: 10px; flex-wrap: wrap; padding: 0 6px; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
 .mtr.k-aa td, .mtr.k-hit td { padding-top: 3px; padding-bottom: 3px; }
 .mtr.k-aa td.nm { font-weight: 400; color: var(--dim); }
+/* 軽減表: damage, 1秒ごと, この会のまとめ */
+.mtview .bbar { flex-wrap: wrap; row-gap: 6px; }
+.mtview.m-sec .mt-noSec { display: none; }
+.mtable td.dm, .mtable th.dm { white-space: nowrap; font-family: var(--num); color: var(--ink); }
+.mtable td.dm small { display: block; color: var(--faint); font-size: 10.5px; font-family: inherit; }
+.mtd { display: block; white-space: nowrap; color: var(--fail); font-family: var(--num); line-height: 1.6; }
+.mtd small { margin-left: 4px; color: var(--faint); font-size: 10.5px; }
+.mtd.dead, .mtd.dead small { color: var(--fail); font-weight: 700; }
+.mtko { display: block; color: #fff; background: var(--fail); font-weight: 700; font-size: 11px; padding: 0 5px; margin-bottom: 2px; width: max-content; }
+.mti.k-gcd::before { background: var(--dim); }
+.mti.k-ogcd::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--dim); }
+.mti small.hl { color: var(--ok); }
+.mti.some { opacity: .55; }
+.mtable.sec td, .mtable.sec th { padding-top: 2px; padding-bottom: 2px; }
+.mtable.sec td.t { font-size: 12px; }
+.mtable.sec td.nm { font-weight: 400; min-width: 180px; }
+.mtable.sec tr.empty td { height: 6px; }
+.mte { display: block; white-space: nowrap; line-height: 1.6; }
+.mte small { margin-left: 6px; color: var(--faint); font-size: 10.5px; }
+.mte.cast { color: var(--dim); }
+.mte.hit { color: var(--ink); font-weight: 700; }
+.mte.hit.k-aa, .mte.hit.k-hit { font-weight: 400; }
+.mte .mrbadge { margin-left: 6px; min-width: 0; }
+.mts.cur { background: var(--hover); box-shadow: inset 3px 0 0 var(--accent); }
+.mtable .nth { margin-left: 6px; font-weight: 400; font-size: 11px; color: var(--dim); }
+.mtable small.vc { display: block; color: var(--faint); font-size: 10.5px; white-space: nowrap; }
+.mtable.sum .jchip + .jchip { margin-left: 2px; }
+.mtview.m-sum .mt-noSum { display: none; }

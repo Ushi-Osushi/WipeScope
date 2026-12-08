@@ -27,7 +27,7 @@
   </header>
   <aside><div class="roombar" id="roombar"></div><div id="pulls"></div></aside>
   <main>
-    <div class="vtabs" id="vtabs"><button data-v="cause" class="on">原因分析</button><button data-v="sup" title="軽減・バリア・ヒール（攻撃と同時の回復を含む）と、敵へのデバフだけを表示します">軽減・ヒール</button><button data-v="mtab" title="全体攻撃・タンク強攻撃の時刻とギミック名に沿って、誰がどの軽減・回復を使ったかを表にします">軽減表</button><button data-v="board" title="選んだトライの状況を盤面に写して、駒や範囲を動かして説明できます">ボード</button><button data-v="adv" title="試作：死亡の原因と、耐えるのに必要だった軽減・いつもの位置を表示します（ホストのみ）">アドバイス<sup>試作</sup></button><button data-v="rot">スキル回し</button></div>
+    <div class="vtabs" id="vtabs"><button data-v="cause" class="on">原因分析</button><button data-v="sup" title="軽減・バリア・ヒール（攻撃と同時の回復を含む）と、敵へのデバフだけを表示します">軽減・ヒール</button><button data-v="mtab" title="ギミックごと・1秒ごと・この会のまとめで、誰がどの軽減・回復を使ったか（とダメージ）を表にします">軽減表</button><button data-v="board" title="選んだトライの状況を盤面に写して、駒や範囲を動かして説明できます">ボード</button><button data-v="adv" title="試作：死亡の原因と、耐えるのに必要だった軽減・いつもの位置を表示します（ホストのみ）">アドバイス<sup>試作</sup></button><button data-v="rot">スキル回し</button></div>
     <div class="stage" id="stage">
       <canvas id="cv"></canvas>
       <div class="hud"><div class="mech" id="mech"></div><div class="boss" id="boss"></div></div>
@@ -52,13 +52,20 @@
     </div>
     <div class="mtview" id="mtView">
       <div class="bbar">
-        <b id="mtTitle"></b><span class="sp"></span>
+        <b id="mtTitle"></b>
+        <span class="seg" id="mtMode" role="tablist" aria-label="表示">
+          <button data-m="mech" class="on" title="このトライの攻撃ごとに、使った軽減・回復を並べます">ギミックごと</button>
+          <button data-m="sec" title="このトライを1秒ごとに、全員が使った技と敵の詠唱・着弾を並べます">1秒ごと</button>
+          <button data-m="sum" title="読み込んでいる同じコンテンツのトライを、ギミックごとにまとめます">この会のまとめ</button>
+        </span><span class="sp"></span>
+        <label class="ck" id="mtOnlyL" hidden title="GCD や攻撃アビリティを隠して、軽減・回復・敵へのデバフだけにします"><input type="checkbox" id="mtOnly"> 軽減・回復だけ</label>
+        <label class="ck"><input type="checkbox" id="mtDmg" checked> ダメージ</label>
         <label class="ck"><input type="checkbox" id="mtHeal" checked> 回復</label>
-        <label class="ck" title="ソウルイーター・ホーリースピリットなど、攻撃と同時に自分だけを回復する技（アーサリースター・プネウマのように周りも回復するものは常に表示）"><input type="checkbox" id="mtAtk"> 攻撃と同時の自己回復</label>
+        <label class="ck mt-noSec" title="ソウルイーター・ホーリースピリットなど、攻撃と同時に自分だけを回復する技（アーサリースター・プネウマのように周りも回復するものは常に表示）"><input type="checkbox" id="mtAtk"> 攻撃と同時の自己回復</label>
         <span class="mtkinds" title="表示する行の種類">
           <label class="ck"><input type="checkbox" data-k="raid" checked> 全体</label>
           <label class="ck"><input type="checkbox" data-k="tb" checked> タンク強攻撃</label>
-          <label class="ck"><input type="checkbox" data-k="aa" checked> AA</label>
+          <label class="ck mt-noSum"><input type="checkbox" data-k="aa" checked> AA</label>
           <label class="ck" title="1〜2人への被弾（散開・避けるべき攻撃など）。デバフで発動したものも含みます"><input type="checkbox" data-k="hit" checked> 個別の被弾</label>
           <label class="ck" title="ダメージのない、詠唱のあるギミック"><input type="checkbox" data-k="cast" checked> 詠唱のみ</label>
         </span>
@@ -1586,7 +1593,7 @@ function seek(t) {
   const p = state.pulls[state.sel];
   if (!p) return;
   state.t = Math.max(-3000, Math.min(p.end, t));
-  draw(); drawTimeline();
+  draw(); drawTimeline(); mtSync();
 }
 function setPlaying(on) {
   state.playing = on; $('#play').textContent = on ? '❚❚' : '▶';
@@ -1619,7 +1626,7 @@ function tick(now) {
     const p = state.pulls[state.sel];
     state.t += dt;
     if (state.t >= p.end) { state.t = p.end; setPlaying(false); }
-    draw(); drawTimeline();
+    draw(); drawTimeline(); mtSync();
   }
   state.lastFrame = now;
   requestAnimationFrame(tick);
@@ -1984,8 +1991,13 @@ function updatePosBtn() {
 $('#posBtn').onclick = openPositions;
 
 // ---------- mitigation table (軽減表): who used which mitigation / heal for each attack, along the timeline ----------
-let mtKey = '';
+// Three ways to read it: ギミックごと (one row per attack, this pull), 1秒ごと (one row per second: everything
+// everyone pressed, what the enemies cast and what landed) and この会のまとめ (the pulls of this content in
+// this session lined up by mechanic: who used which mitigation, in how many of the pulls).
+var mtKey = '', mtMode = 'mech', mtScroll = {}, mtOnScreen = '';
+try { mtMode = ['mech', 'sec', 'sum'].includes(localStorage.getItem('wipescope.mtmode')) ? localStorage.getItem('wipescope.mtmode') : 'mech'; } catch (e) { /* ignore */ }
 const MT_KIND = { raid: '全体', tb: 'タンク強攻撃', aa: 'AA', hit: '', cast: '詠唱' };
+const MT_SUP = { mit: '軽減', heal: '回復', boss: '敵へのデバフ' };
 const mtShown = () => new Set([...document.querySelectorAll('.mtkinds input:checked')].map((x) => x.dataset.k));
 // the row's kind in words: 全体 / タンク強攻撃 / AA / n人（避けるべき攻撃）, damage type, the debuff that set it off
 function mtKindText(r) {
@@ -1999,59 +2011,202 @@ function mtColumns(p) {
   if (p.lb) cols.push({ id: p.lb, lab: 'LB', lb: true });
   return cols;
 }
-function mtData(p) {
+const mtHead = (p, c) => {
+  if (c.lb) return '<th class="mc"><span class="mclab">LB</span><span class="mcname">リミットブレイク</span></th>';
+  const j = p.jobs[c.id] || '?';
+  return `<th class="mc"><span class="mclab">${esc(c.lab || '—')}</span><i class="jchip" style="background:${COLORS[roleOf(j)]}">${esc(jobKana(j))}</i><span class="mcname">${esc(state.anon ? jobName(p, c.id) : (p.names[c.id] || '').split(' ')[0])}</span></th>`;
+};
+const mtTableOf = (p) => {
   const a = state.analyses[state.pulls.indexOf(p)];
-  if (!a) return null;
-  const t = WS.mitTable(p, a, DB, { casts: true, attacks: $('#mtAtk').checked });
+  return a ? WS.mitTable(p, a, DB, { casts: true, attacks: $('#mtAtk').checked }) : null;
+};
+function mtData(p) {
+  const t = mtTableOf(p);
+  if (!t) return null;
   const shown = mtShown();
   t.rows = t.rows.filter((r) => shown.has(r.kind));
   return t;
 }
 const mtOff = (ms) => { const s = Math.round(ms / 1000); return s === 0 ? '±0' : s < 0 ? '−' + -s : '+' + s; };
+const mtSec = (t) => { const s = Math.floor(t / 1000), a = Math.abs(s); return `${s < 0 ? '−' : ''}${Math.floor(a / 60)}:${String(a % 60).padStart(2, '0')}`; };
+const mtDmgOn = () => $('#mtDmg').checked;
+// damage one person took from an attack: the logged amount (a barrier's share included), HP left, KO
+const mtTaken = (x, name) => `<span class="mtd${x.died ? ' dead' : ''}" title="${esc(name ? name + '：' : '')}被ダメージ ${fmtN(x.d)}・残りHP ${Math.round(x.after / x.mhp * 100)}%${x.died ? '・戦闘不能' : ''}">−${fmtN(x.d)}<small>${x.died ? '戦闘不能' : '残' + Math.round(x.after / x.mhp * 100) + '%'}</small></span>`;
+// pulls of the same content as p (this session's: everything loaded now)
+const mtSession = (p) => state.pulls.filter((q) => (q.zoneId || q.zone) === (p.zoneId || p.zone) && state.analyses[state.pulls.indexOf(q)]);
+function mtSetMode(m) {
+  mtMode = m;
+  try { localStorage.setItem('wipescope.mtmode', m); } catch (e) { /* ignore */ }
+  mtKey = ''; renderMtab();
+}
+document.querySelectorAll('#mtMode button').forEach((b) => (b.onclick = () => mtSetMode(b.dataset.m)));
+
 function renderMtab() {
   if (state.view !== 'mtab') return;
   const p = state.pulls[state.sel];
   if (!p) return;
-  const key = [state.sel, state.anon, namesState, pactState, posVersion, Object.keys(DB.shapes).length, [...mtShown()].join(), $('#mtAtk').checked, $('#mtHeal').checked].join('|');
+  const sess = mtSession(p);
+  if (mtMode === 'sum' && sess.length < 2) mtMode = 'mech';
+  const key = [mtMode, state.sel, state.pulls.length, state.anon, namesState, pactState, posVersion, Object.keys(DB.shapes).length, [...mtShown()].join(), $('#mtAtk').checked, $('#mtHeal').checked, $('#mtDmg').checked, $('#mtOnly').checked].join('|');
   if (key === mtKey) return;
-  mtKey = key;
+  // each table (mode × pull) keeps its own scroll position
+  const wrap = $('#mtWrap'), tk = mtMode + '|' + state.sel;
+  const prevTop = wrap.scrollTop, same = mtOnScreen === tk;
+  if (mtOnScreen) mtScroll[mtOnScreen] = prevTop;
+  mtKey = key; mtOnScreen = tk;
+  document.querySelectorAll('#mtMode button').forEach((b) => { b.classList.toggle('on', b.dataset.m === mtMode); if (b.dataset.m === 'sum') { b.disabled = sess.length < 2; b.textContent = `この会のまとめ（${sess.length}）`; } });
+  $('#mtView').className = 'mtview m-' + mtMode;
+  $('#mtOnlyL').hidden = mtMode !== 'sec' || !(p.pacts && p.pacts.length);
+  $('#mtTitle').textContent = mtMode === 'sum' ? `${p.zone || ''}・${sess.length} トライ` : `#${p.index} ${p.zone || ''}`;
+  if (mtMode === 'sec') renderMtSec(p); else if (mtMode === 'sum') renderMtSum(p, sess); else renderMtMech(p);
+  wrap.scrollTop = same ? prevTop : mtScroll[tk] || 0;
+  mtCur = null; mtSync(true);
+}
+
+// ギミックごと: one row per attack (and per cast-only mechanic) of this pull
+function renderMtMech(p) {
   const data = mtData(p);
-  const cols = mtColumns(p), heal = $('#mtHeal').checked;
-  $('#mtTitle').textContent = `#${p.index} ${p.zone || ''}`;
-  if (!data || !data.rows.length) { $('#mtWrap').innerHTML = '<div class="note" style="padding:16px">全体攻撃・タンク強攻撃が見つかりませんでした。</div>'; $('#mtNote').textContent = ''; return; }
+  const cols = mtColumns(p), heal = $('#mtHeal').checked, dmgOn = mtDmgOn();
+  if (!data || !data.rows.length) { $('#mtWrap').innerHTML = '<div class="note" style="padding:16px">敵から受けた攻撃が見つかりませんでした。</div>'; $('#mtNote').textContent = ''; return; }
   // the LB column only when a limit break shows up in the table
   if (cols.length && cols[cols.length - 1].lb && !data.rows.some((r) => r.cells[p.lb])) cols.pop();
-  const head = `<tr><th class="t">時刻</th><th class="nm">ギミック</th><th>判定</th>${cols.map((c) => {
-    if (c.lb) return '<th class="mc"><span class="mclab">LB</span><span class="mcname">リミットブレイク</span></th>';
-    const j = p.jobs[c.id] || '?';
-    return `<th class="mc"><span class="mclab">${esc(c.lab || '—')}</span><i class="jchip" style="background:${COLORS[roleOf(j)]}">${esc(jobKana(j))}</i><span class="mcname">${esc(state.anon ? jobName(p, c.id) : (p.names[c.id] || '').split(' ')[0])}</span></th>`;
-  }).join('')}</tr>`;
-  const body = data.rows.map((r, i) => {
+  const head = `<tr><th class="t">時刻</th><th class="nm">ギミック</th><th>判定</th>${dmgOn ? '<th class="dm">ダメージ</th>' : ''}${cols.map((c) => mtHead(p, c)).join('')}</tr>`;
+  const body = data.rows.map((r) => {
     const cells = cols.map((c) => {
       const items = (r.cells[c.id] || []).filter((x) => heal || x.kind !== 'heal');
-      return `<td>${items.map((x) => `<span class="mti k-${x.kind}${x.pet ? ' pet' : ''}" title="${esc(x.name)}（${mtOff(x.off)}秒${x.heal ? `・回復 ${fmtN(x.heal)}` : ''}${x.n > 1 ? `・${x.n}人` : ''}）">${esc(x.name)}<small>${mtOff(x.off)}</small></span>`).join('')}</td>`;
+      const taken = dmgOn && r.dmg && r.dmg[c.id] ? mtTaken(r.dmg[c.id]) : '';
+      return `<td>${taken}${items.map((x) => `<span class="mti k-${x.kind}${x.pet ? ' pet' : ''}" title="${esc(x.name)}（${mtOff(x.off)}秒${x.heal ? `・回復 ${fmtN(x.heal)}` : ''}${x.n > 1 ? `・${x.n}人` : ''}）">${esc(x.name)}<small>${mtOff(x.off)}</small></span>`).join('')}</td>`;
     }).join('');
     const verdict = r.verdict ? `<span class="mrbadge">${MR_TXT[r.verdict]}</span>` : '';
-    return `<tr class="mtr k-${r.kind}${r.verdict ? ' v-' + r.verdict : ''}" data-t="${r.t}"><td class="t">${fmt(r.t).replace(/\.\d$/, '')}</td>
-      <td class="nm">${esc(r.name)}<small>${esc(mtKindText(r))}</small></td><td>${verdict}</td>${cells}</tr>`;
+    const dm = dmgOn ? `<td class="dm">${r.dmgMax ? `${fmtN(r.dmgMax)}<small>最大・${r.n}人</small>` : ''}</td>` : '';
+    return `<tr class="mtr k-${r.kind}${r.verdict ? ' v-' + r.verdict : ''}" data-t="${r.t}"><td class="t">${mtSec(r.t)}</td>
+      <td class="nm">${esc(r.name)}<small>${esc(mtKindText(r))}</small></td><td>${verdict}</td>${dm}${cells}</tr>`;
   }).join('');
   $('#mtWrap').innerHTML = `<table class="mtable"><thead>${head}</thead><tbody>${body}</tbody></table>`;
-  $('#mtNote').innerHTML = `行は敵から受けたダメージをギミックごとに分けたもの（全体攻撃・タンク強攻撃・AA・個別の被弾・デバフで発動したもの）と、詠唱のみのギミックです。各マスは、その攻撃に向けて使った軽減（■）・敵へのデバフ（▼）・回復（●）と、攻撃からの秒数（−は攻撃の前）。軽減は次の全体攻撃・タンク強攻撃に、攻撃の直後の回復はその攻撃に（1〜2人への回復は、その人が直前に受けた攻撃に）入れています（30秒以上前のものは入れていません${data.unplaced ? `。入らなかった使用 ${data.unplaced} 件` : ''}）。判定は「軽減・ヒール」タブと同じです。行をクリックすると、その時点の「軽減・ヒール」タブを開きます。列の並びは「ポジション」の設定（未設定なら自動の割り当て）です。${p._source === 'fflogs' ? '<br>FF Logs のデータはこのブラウザの中だけで使い、共有やナレッジには入れません。' : ''}`;
+  $('#mtNote').innerHTML = `行は敵から受けたダメージをギミックごとに分けたもの（全体攻撃・タンク強攻撃・AA・個別の被弾・デバフで発動したもの）と、詠唱のみのギミックです。各マスは、その攻撃に向けて使った軽減（■）・敵へのデバフ（▼）・回復（●）と、攻撃からの秒数（−は攻撃の前）。${dmgOn ? '赤い数字はその人が受けたダメージ（バリアで防いだ分を含む）と、受けた後の残りHPです。' : ''}軽減は次の全体攻撃・タンク強攻撃に、攻撃の直後の回復はその攻撃に（1〜2人への回復は、その人が直前に受けた攻撃に）入れています（30秒以上前のものは入れていません${data.unplaced ? `。入らなかった使用 ${data.unplaced} 件` : ''}）。判定は「軽減・ヒール」タブと同じです。行をクリックすると、その時点の「軽減・ヒール」タブを開きます。列の並びは「ポジション」の設定（未設定なら自動の割り当て）です。${p._source === 'fflogs' ? '<br>FF Logs のデータはこのブラウザの中だけで使い、共有やナレッジには入れません。' : ''}`;
   $('#mtWrap').querySelectorAll('.mtr').forEach((tr) => (tr.onclick = () => { setView('sup'); unfollow(); seek(Math.max(0, +tr.dataset.t - 2000)); }));
 }
-['mtAtk', 'mtHeal'].forEach((id) => ($('#' + id).onchange = () => { mtKey = ''; renderMtab(); }));
-document.querySelectorAll('.mtkinds input').forEach((x) => (x.onchange = () => { mtKey = ''; renderMtab(); }));
-// the table as tab-separated text (paste into a spreadsheet)
-$('#mtCopy').onclick = async () => {
-  const p = state.pulls[state.sel], data = p && mtData(p);
-  if (!data) return;
-  const cols = mtColumns(p), heal = $('#mtHeal').checked;
-  if (cols.length && cols[cols.length - 1].lb && !data.rows.some((r) => r.cells[p.lb])) cols.pop();
-  const lines = [['時刻', 'ギミック', '種類', '判定', ...cols.map((c) => (c.lb ? 'LB リミットブレイク' : `${c.lab ? c.lab + ' ' : ''}${jobName(p, c.id)}`))].join('\t')];
-  for (const r of data.rows) {
-    lines.push([fmt(r.t).replace(/\.\d$/, ''), r.name, mtKindText(r), r.verdict ? MR_TXT[r.verdict] : '',
-      ...cols.map((c) => (r.cells[c.id] || []).filter((x) => heal || x.kind !== 'heal').map((x) => `${x.name}(${mtOff(x.off)})`).join(' / '))].join('\t'));
+
+// 1秒ごと: every second of this pull
+function renderMtSec(p) {
+  const a = state.analyses[state.sel];
+  if (!a) return;
+  const T = WS.secTable(p, a, DB, { table: PACT });
+  const cols = mtColumns(p), shown = mtShown(), heal = $('#mtHeal').checked, dmgOn = mtDmgOn();
+  const only = !T.full || $('#mtOnly').checked;
+  if (cols.length && cols[cols.length - 1].lb && !T.rows.some((r) => r.cells[p.lb])) cols.pop();
+  const head = `<tr><th class="t">時刻</th><th class="nm">敵（詠唱・着弾）</th>${cols.map((c) => mtHead(p, c)).join('')}</tr>`;
+  const kindOk = (k) => shown.has(k === 'raid' || k === 'tb' || k === 'aa' ? k : 'hit');
+  const body = T.rows.map((r) => {
+    const en = r.enemy.filter((e) => (e.type === 'cast' ? shown.has('cast') : kindOk(e.kind))).map((e) => (e.type === 'cast'
+      ? `<span class="mte cast" title="詠唱開始（${e.dur.toFixed(1)}秒）">▶ ${esc(e.name)}<small>${e.dur.toFixed(1)}秒</small></span>`
+      : `<span class="mte hit k-${e.kind}">${esc(e.name)}<small>${esc(mtKindText(e))}${dmgOn && e.dmgMax ? '・最大 ' + fmtN(e.dmgMax) : ''}</small>${e.verdict && (e.kind === 'raid' || e.kind === 'tb' || e.verdict === 'short') ? `<span class="mrbadge">${MR_TXT[e.verdict]}</span>` : ''}</span>`)).join('');
+    let any = !!en;
+    const cells = cols.map((c) => {
+      const items = (r.cells[c.id] || []).filter((x) => (!only || (x.sup && !x.selfAtk)) && (heal || x.sup !== 'heal'));
+      const taken = dmgOn ? (r.taken[c.id] || []).filter((x) => kindOk(x.kind)).map((x) => mtTaken(x, x.name)).join('') : '';
+      const ko = r.died.includes(c.id) ? '<span class="mtko">戦闘不能</span>' : '';
+      if (items.length || taken || ko) any = true;
+      return `<td>${ko}${taken}${items.map((x) => `<span class="mti k-${x.sup || x.kind}${x.pet ? ' pet' : ''}" title="${esc(x.name)}（${[x.kind === 'gcd' ? 'GCD' : x.kind === 'ogcd' ? 'アビリティ' : '', MT_SUP[x.sup] || '', x.cast ? `詠唱 ${(x.cast / 1000).toFixed(1)}秒` : '', x.dmg ? `与ダメージ ${fmtN(x.dmg)}` : '', x.heal ? `回復 ${fmtN(x.heal)}` : '', x.pet ? 'ペット' : ''].filter(Boolean).join('・')}）">${esc(x.name)}${dmgOn && x.dmg ? `<small>${fmtN(x.dmg)}</small>` : ''}${x.heal ? `<small class="hl">+${fmtN(x.heal)}</small>` : ''}</span>`).join('')}</td>`;
+    }).join('');
+    return `<tr class="mtr mts${any ? '' : ' empty'}" data-t="${r.t}" data-s="${r.s}"><td class="t">${mtSec(r.t)}</td><td class="nm">${en}</td>${cells}</tr>`;
+  }).join('');
+  $('#mtWrap').innerHTML = `<table class="mtable sec"><thead>${head}</thead><tbody>${body}</tbody></table>`;
+  $('#mtNote').innerHTML = `1秒ごとに、敵の詠唱（▶）と着弾、各メンバーが使った技を並べています。${T.full ? '■ GCD・□ アビリティ（詠唱のある魔法は詠唱を始めた秒）・■ 軽減・● 回復・▼ 敵へのデバフ。' : '共有で受け取ったトライでは、軽減・回復・敵へのデバフだけが記録されています（スキル回しはホストだけが見られます）。'}${dmgOn ? '技の横の数字は与ダメージ、緑は回復量、赤はその人が受けたダメージと受けた後の残りHPです。' : ''}再生中は今の秒に色が付きます。行をクリックすると、その秒から「軽減・ヒール」タブで再生できます。${p._source === 'fflogs' ? '<br>FF Logs のデータはこのブラウザの中だけで使い、共有やナレッジには入れません。' : ''}`;
+  $('#mtWrap').querySelectorAll('.mtr').forEach((tr) => (tr.onclick = () => { setView('sup'); unfollow(); seek(+tr.dataset.t); }));
+}
+
+// この会のまとめ: the pulls of this content lined up by mechanic (name + how many times it had gone off), per position
+function renderMtSum(p, sess) {
+  const shown = mtShown(), heal = $('#mtHeal').checked, dmgOn = mtDmgOn();
+  const med = (xs) => { const s = xs.slice().sort((x, y) => x - y); return s.length ? s[Math.floor((s.length - 1) / 2)] : 0; };
+  // columns: one per person (the same character keeps the same ID through a session), in the selected pull's
+  // position order, then anyone who only took part in other pulls
+  const colKey = (q, id) => (id === q.lb ? 'LB' : id);
+  const cols = [];
+  const addCol = (k, q, id) => { if (!cols.some((c) => c.k === k)) cols.push({ k, q, id, jobs: new Set() }); };
+  for (const c of mtColumns(p)) addCol(colKey(p, c.id), p, c.id);
+  const rows = new Map();
+  for (const q of sess) {
+    const t = mtTableOf(q);
+    if (!t) continue;
+    for (const id of q.party) { addCol(colKey(q, id), q, id); cols.find((c) => c.k === colKey(q, id)).jobs.add(q.jobs[id]); }
+    const nth = {};
+    for (const r of t.rows) {
+      if (r.kind === 'aa' || !shown.has(r.kind)) continue;
+      const n = nth[r.name] = (nth[r.name] || 0) + 1;
+      const k = r.name + '#' + n;
+      let e = rows.get(k);
+      if (!e) rows.set(k, e = { k, name: r.name, nth: n, kinds: {}, ts: [], pulls: [], verdicts: {}, dmg: [], cells: {}, taken: {} });
+      e.kinds[mtKindText(r)] = (e.kinds[mtKindText(r)] || 0) + 1;
+      e.ts.push(r.t); e.pulls.push({ q, t: r.t });
+      if (r.verdict) e.verdicts[r.verdict] = (e.verdicts[r.verdict] || 0) + 1;
+      if (r.dmgMax) e.dmg.push(r.dmgMax);
+      for (const [id, d] of Object.entries(r.dmg || {})) { const ck = colKey(q, id); const tk = e.taken[ck] = e.taken[ck] || { d: [], ko: 0, after: [] }; tk.d.push(d.d); tk.after.push(d.after / d.mhp); if (d.died) tk.ko++; }
+      for (const [id, xs] of Object.entries(r.cells)) {
+        const ck = colKey(q, id), cell = e.cells[ck] = e.cells[ck] || {};
+        for (const x of xs) {
+          if (!heal && x.kind === 'heal') continue;
+          const u = cell[x.name] = cell[x.name] || { name: x.name, kind: x.kind, pulls: new Set(), offs: [] };
+          u.pulls.add(q); u.offs.push(x.off);
+        }
+      }
+    }
   }
+  const list = [...rows.values()].map((e) => Object.assign(e, { t: med(e.ts) })).sort((x, y) => x.t - y.t);
+  if (!list.length) { $('#mtWrap').innerHTML = '<div class="note" style="padding:16px">敵から受けた攻撃が見つかりませんでした。</div>'; $('#mtNote').textContent = ''; return; }
+  const used = cols.filter((c) => c.k !== 'LB' || list.some((e) => e.cells.LB));
+  const head = `<tr><th class="t">時刻</th><th class="nm">ギミック</th><th>判定</th>${dmgOn ? '<th class="dm">ダメージ</th>' : ''}${used.map((c) => {
+    if (c.k === 'LB') return '<th class="mc"><span class="mclab">LB</span><span class="mcname">リミットブレイク</span></th>';
+    const js = [...c.jobs].filter(Boolean), lab = positionsOf(c.q)[c.id] || '—';
+    return `<th class="mc"><span class="mclab">${esc(lab)}</span>${js.map((j) => `<i class="jchip" style="background:${COLORS[roleOf(j)]}">${esc(jobKana(j))}</i>`).join('')}<span class="mcname">${esc(state.anon ? jobName(c.q, c.id) : (c.q.names[c.id] || '').split(' ')[0])}</span></th>`;
+  }).join('')}</tr>`;
+  const VORD = ['short', 'tight', 'ok', 'over', 'invuln'];
+  const body = list.map((e) => {
+    const N = e.pulls.length;
+    const kind = Object.entries(e.kinds).sort((x, y) => y[1] - x[1])[0][0];
+    const vs = VORD.filter((v) => e.verdicts[v]);
+    const verdict = vs.length ? `<span class="mrbadge">${MR_TXT[vs[0]]}</span>${vs.length > 1 || N > 1 ? `<small class="vc">${vs.map((v) => `${MR_TXT[v]} ${e.verdicts[v]}`).join('・')}</small>` : ''}` : '';
+    const dm = dmgOn ? `<td class="dm">${e.dmg.length ? `${fmtN(med(e.dmg))}<small>最大の中央値${e.dmg.length > 1 ? `（${fmtN(Math.min(...e.dmg))}〜${fmtN(Math.max(...e.dmg))}）` : ''}</small>` : ''}</td>` : '';
+    const cells = used.map((c) => {
+      const tk = dmgOn && e.taken[c.k];
+      const taken = tk ? `<span class="mtd${tk.ko ? ' dead' : ''}" title="受けたダメージの中央値${tk.ko ? `・戦闘不能 ${tk.ko}回` : ''}">−${fmtN(med(tk.d))}<small>${tk.ko ? `戦闘不能 ${tk.ko}回` : '残' + Math.round(med(tk.after) * 100) + '%'}</small></span>` : '';
+      const items = Object.values(e.cells[c.k] || {}).sort((x, y) => y.pulls.size - x.pulls.size || med(x.offs) - med(y.offs));
+      return `<td>${taken}${items.map((u) => `<span class="mti k-${u.kind}${u.pulls.size < N ? ' some' : ''}" title="${esc(u.name)}：${N}回中${u.pulls.size}回（攻撃から ${mtOff(med(u.offs))}秒）">${esc(u.name)}<small>${u.pulls.size}/${N}・${mtOff(med(u.offs))}</small></span>`).join('')}</td>`;
+    }).join('');
+    const last = e.pulls[e.pulls.length - 1];
+    return `<tr class="mtr k-${kind.startsWith('全体') ? 'raid' : kind.startsWith('タンク') ? 'tb' : kind.startsWith('詠唱') ? 'cast' : 'hit'}" data-p="${state.pulls.indexOf(last.q)}" data-t="${last.t}"><td class="t">${mtSec(e.t)}</td>
+      <td class="nm">${esc(e.name)}${e.nth > 1 ? `<span class="nth">${e.nth}回目</span>` : ''}<small>${esc(kind)}・到達 ${N}/${sess.length}</small></td><td>${verdict}</td>${dm}${cells}</tr>`;
+  }).join('');
+  $('#mtWrap').innerHTML = `<table class="mtable sum"><thead>${head}</thead><tbody>${body}</tbody></table>`;
+  $('#mtNote').innerHTML = `読み込んでいる ${sess.length} トライ（${esc(p.zone || '')}）を、ギミック名と何回目かでそろえて並べています（AA は除いています）。各マスの「3/5」は、そのギミックに到達した 5 トライのうち 3 トライでその軽減・回復を使ったという意味で、全トライで使ったものは濃く、一部だけのものは薄く表示します。秒数は攻撃からの秒数の中央値、時刻は到達したトライの中央値です。${dmgOn ? '赤い数字はその人が受けたダメージの中央値です。' : ''}列は人ごとで、見出しのポジションは選んでいるトライのものです。行をクリックすると、そのギミックに最後に到達したトライの「軽減・ヒール」タブを開きます。`;
+  $('#mtWrap').querySelectorAll('.mtr').forEach((tr) => (tr.onclick = () => { const i = +tr.dataset.p; if (i !== state.sel) selectPull(i, false); setView('sup'); unfollow(); seek(Math.max(0, +tr.dataset.t - 2000)); }));
+}
+
+// 1秒ごと: the second being played is marked (and kept in view while playing)
+var mtCur = null;
+function mtSync(force) {
+  if (state.view !== 'mtab' || mtMode !== 'sec') return;
+  const s = Math.floor(state.t / 1000);
+  if (!force && mtCur && +mtCur.dataset.s === s) return;
+  if (mtCur) mtCur.classList.remove('cur');
+  mtCur = $('#mtWrap').querySelector(`.mts[data-s="${s}"]`);
+  if (!mtCur) return;
+  mtCur.classList.add('cur');
+  if (state.playing) {
+    const w = $('#mtWrap'), top = mtCur.offsetTop - (w.querySelector('thead') || { offsetHeight: 0 }).offsetHeight;
+    if (top < w.scrollTop || top > w.scrollTop + w.clientHeight * 0.7) w.scrollTop = Math.max(0, top - w.clientHeight * 0.3);
+  }
+}
+['mtAtk', 'mtHeal', 'mtDmg', 'mtOnly'].forEach((id) => ($('#' + id).onchange = () => { mtKey = ''; renderMtab(); }));
+document.querySelectorAll('.mtkinds input').forEach((x) => (x.onchange = () => { mtKey = ''; renderMtab(); }));
+// the table on screen as tab-separated text (paste into a spreadsheet)
+$('#mtCopy').onclick = async () => {
+  const tb = $('#mtWrap table');
+  if (!tb) return;
+  const txt = (el) => (el.tagName === 'TH' ? [...el.childNodes].map((n) => n.textContent.trim()).filter(Boolean).join(' ')
+    : el.innerText.trim().split('\n').map((s) => s.trim()).filter(Boolean).join(' / '));
+  const lines = [...tb.querySelectorAll('tr')].filter((tr) => !tr.classList.contains('empty')).map((tr) => [...tr.children].map(txt).join('\t'));
   try { await navigator.clipboard.writeText(lines.join('\n')); toast('軽減表をコピーしました（スプレッドシートに貼り付けられます）'); } catch (e) { toast('コピーできませんでした'); }
 };
 $('#mtPrint').onclick = () => window.print();
