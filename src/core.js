@@ -117,6 +117,8 @@
       c.name = actionJa(c.id, c.name0); c.srcName = en(c.src, c.srcName0);
     }
     for (const e of pull.pfx || []) { if (e.name0 === undefined) e.name0 = e.name; e.name = /^unknown_|^[A-Za-z]/i.test(e.name0) && L10N.a && L10N.a[e.id] ? L10N.a[e.id] : e.name0; }
+    // the party's own actions (FF Logs imports and logs in another language)
+    for (const a of pull.pacts || []) { if (a.name0 === undefined) a.name0 = a.name; a.name = isAuto(a.name0) ? a.name0 : actionJa(a.id, a.name0); }
     for (const st of pull.status) { if (st.name0 === undefined) st.name0 = st.name; st.name = statusJa(st.sid, st.name0); }
     for (const d of pull.deaths) if (d.by && pull.enemies[d.by]) d.byName = pull.enemies[d.by].name;
     delete pull._mitIdx;
@@ -1030,7 +1032,11 @@
       casts: [], status: [], marks: [], tethers: [], enemies: {}, end: fight.endTime - fight.startTime,
       endReason: fight.kill ? 'clear' : 'wipe', index: index || fight.id, names: {}, jobs: {}, waymarks: {},
       _source: 'fflogs', _fflogs: { code: report.code, fight: fight.id, title: report.title || '' },
+      pacts: [],
     };
+    // the party's actions (pets count for their owner) and the heals they did, for the mitigation / heal views
+    const ownerOf = (id) => (partyRaw.has(id) ? id : actors[id] && partyRaw.has(actors[id].petOwner) ? actors[id].petOwner : null);
+    const lastAct = {};
     const d = new Date(report.startTime + fight.startTime);
     const z = (n) => String(n).padStart(2, '0');
     pull.startLocal = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`;
@@ -1067,6 +1073,12 @@
         case 'calculateddamage': case 'damage': case 'instakill': {
           if (e.type === 'damage' && useCalc && e.packetID != null) break;   // already counted via calculateddamage
           if (e.tick) break;                                                   // DoT ticks
+          // the party's own damage: only to tell attacks that also heal (Holy Spirit, Abyssal Drain …) from heals
+          if (sid != null && ownerOf(sid) != null && tid != null && isEnemy(tid)) {
+            const a = lastAct[sid + '|' + gid];
+            if (a && t - a.t <= 3000) a.dmg += (e.amount || 0) + (e.absorbed || 0);
+            break;
+          }
           if (sid == null || !isEnemy(sid) || (tid != null && !partyRaw.has(tid))) break;
           const tr = e.targetResources || {}, sr = e.sourceResources || {};
           const amount = e.type === 'instakill' ? (tr.maxHitPoints || 0) : (e.hitType === 0 ? 0 : (e.amount || 0) + (e.absorbed || 0));
@@ -1089,6 +1101,21 @@
           const c = pendingCast[src + '|' + gid];
           if (c && !c.dur) c.dur = Math.max(0, (t - c.t) / 1000);
           delete pendingCast[src + '|' + gid];
+          const own = sid != null ? ownerOf(sid) : null;
+          if (own != null && gid != null) {
+            const a = { t, src: P(own), id: hex(gid), name: gname, tgt: tgt || '', dmg: 0, crit: false, seq: '', idx: 0, heals: [], pet: own !== sid };
+            pull.pacts.push(a); lastAct[sid + '|' + gid] = a;
+          }
+          break;
+        }
+        case 'heal': {
+          if (e.tick || sid == null || tid == null || !partyRaw.has(tid)) break;            // HoT ticks are not an action's heal
+          const own = ownerOf(sid);
+          if (own == null || gid == null) break;
+          let a = lastAct[sid + '|' + gid];
+          // a heal with no cast of its own just before it (procs, Kardia, a pet's follow-up) counts as a use by itself
+          if (!a || t - a.t > 3000) { a = { t, src: P(own), id: hex(gid), name: gname, tgt: P(tid), dmg: 0, crit: false, seq: '', idx: 0, heals: [], pet: own !== sid }; pull.pacts.push(a); lastAct[sid + '|' + gid] = a; }
+          a.heals.push([P(tid), (e.amount || 0) + (e.overheal || 0)]);
           break;
         }
         case 'death':
@@ -1117,6 +1144,7 @@
     }
     for (const [id, e] of Object.entries(pull.enemies)) pull.names[id] = e.name;
     pull.events.sort((a, b) => a.t - b.t); pull.status.sort((a, b) => a.t - b.t); pull.casts.sort((a, b) => a.t - b.t);
+    pull.pacts.sort((a, b) => a.t - b.t);
     return pull;
   }
 
@@ -1291,6 +1319,12 @@
     // DPS
     '牽制', 'アドル', 'ディスマントル', 'トルバドゥール', '守りのサンバ', 'タクティシャン', 'マジックバリア', 'テンペラコート', 'テンペラグラッサ',
     'ラディアントイージス', 'インプロビゼーション', 'インプロビゼーション・フィニッシュ', '内丹', 'ブラッドバス', '地神のミンネ', '癒しのワルツ',
+    // personal mitigation / barriers of DPS, heal-up buffs
+    'テンペラコート', 'マバリア', 'マントラ', 'リドルオブアース', '心眼', '天眼通', '空蝉の術', 'アルケインクレスト', 'セラフィズム',
+    'ディヴァインベニゾン', 'エクザルテーション', 'ブラックナイト', 'オブレーション', 'ハート・オブ・コランダム', 'ハート・オブ・ストーン',
+    'インターベンション', 'かばう', 'ブルワーク', 'アクアヴェール', 'タウロコレ', 'ペプシス', 'アポカタスタシス',
+    'Tempera Coat', 'Manaward', 'Mantra', 'Riddle of Earth', 'Third Eye', 'Tengentsu', 'Shade Shift', 'Arcane Crest', 'Seraphism',
+    'Divine Benison', 'Exaltation', 'The Blackest Night', 'Oblation', 'Heart of Corundum', 'Heart of Stone', 'Aquaveil', 'Taurochole',
     // English client
     'Rampart', 'Reprisal', "Arm's Length", 'Sentinel', 'Guardian', 'Holy Sheltron', 'Sheltron', 'Intervention', 'Cover', 'Divine Veil',
     'Passage of Arms', 'Hallowed Ground', 'Bulwark', 'Vengeance', 'Damnation', 'Bloodwhetting', 'Nascent Flash', 'Raw Intuition',
@@ -1306,7 +1340,8 @@
     'Radiant Aegis', 'Improvisation', 'Improvised Finish', 'Second Wind', 'Bloodbath', "Nature's Minne", 'Curing Waltz',
   ]);
   // heals that work over time or later (no heal number when used)
-  const SUP_HEAL = new Set(['リジェネ', 'メディカラ', '光の囁き', 'アサイラム', 'アーサリースター', 'リタージー・オブ・ベル', 'マクロコスモス',
+  const SUP_HEAL = new Set(['マントラ', 'セラフィズム', 'クラーシス', 'ゾーエ', '地神のミンネ', 'Mantra', 'Seraphism', 'Krasis', 'Zoe', "Nature's Minne",
+    'リジェネ', 'メディカラ', '光の囁き', 'アサイラム', 'アーサリースター', 'リタージー・オブ・ベル', 'マクロコスモス',
     'ホロスコープ', 'アスペクト・ベネフィク', 'フィジス', 'フィジスII', 'オーロラ', 'エーテルパクト', 'シナストリー', 'カルディア', 'フィロソフィア',
     'Regen', 'Whispering Dawn', 'Asylum', 'Earthly Star', 'Liturgy of the Bell', 'Macrocosmos', 'Horoscope', 'Aspected Benefic',
     'Physis', 'Physis II', 'Aurora', 'Fey Union', 'Synastry', 'Kardia', 'Philosophia']);
@@ -1566,6 +1601,43 @@
       }
     }
     return out;
+  }
+
+  // ---- mitigation table (軽減表): the party's mitigation and heals along the fight's timeline ----
+  // Rows are the attacks that land on the party (party-wide attacks and tankbusters, as in mitReport), with the
+  // verdict; optionally the other cast mechanics as context rows. Each mitigation / heal goes to the attack it was
+  // used for: mitigation (put up beforehand) to the next attack; a heal right after an attack, well before the
+  // next one, to that attack (recovery). off = ms from the attack (minus = before it).
+  function mitTable(pull, an, db, opts) {
+    const o = opts || {};
+    const rows = mitReport(pull, an, db).map((e) => ({ t: e.t, id: e.id, name: e.name, kind: e.tankbuster ? 'tb' : 'raid', dt: e.dt, n: e.n,
+      verdict: e.verdict, minRate: e.minRate, cells: {} }));
+    const hits = rows.slice();
+    if (o.casts) {
+      for (const c of pull.casts) {
+        if (!c.dur || c.dur < 2 || isAuto(c.name)) continue;
+        const end = c.t + c.dur * 1000;
+        if (rows.some((r) => r.name === c.name && Math.abs(r.t - end) < 4000)) continue;   // the attack's own row stands for it
+        rows.push({ t: end, id: c.id, name: c.name, kind: 'cast', cells: {} });
+      }
+      rows.sort((a, b) => a.t - b.t);
+    }
+    let unplaced = 0;
+    for (const u of supportUses(pull)) {
+      // attacks that heal only their user (Soul Eater, Holy Spirit …) only when asked; ones that heal others
+      // (Earthly Star, Pneuma …) are part of the healing plan
+      if (u.atk && !o.attacks && (u.h || []).every(([tg]) => tg === u.src)) continue;
+      const next = hits.find((r) => r.t >= u.t - 300);
+      let prev = null;
+      for (const r of hits) if (r.t < u.t - 300) prev = r; else break;
+      let row = null;
+      if (u.kind === 'heal' && prev && u.t - prev.t <= 6000 && (!next || next.t - u.t > 8000)) row = prev;
+      else if (next && next.t - u.t <= 30000) row = next;
+      else if (prev && u.t - prev.t <= 10000) row = prev;
+      if (!row) { unplaced++; continue; }
+      (row.cells[u.src] = row.cells[u.src] || []).push({ name: u.name, kind: u.kind, off: u.t - row.t, heal: u.heal || 0, pet: !!u.pet, n: u.n || 0 });
+    }
+    return { rows, unplaced };
   }
   // ---- mechanic knowledge (ギミック単位) ----
   // One record per resolution of a mechanic: zone, action, nth time it went off in the pull, the layout of enemy
@@ -1878,7 +1950,7 @@
     return { pct: Math.min(1, covered / usable), usable, covered, n: P.gcds.filter((g) => g.t >= a && g.t < b).length };
   }
 
-  const api = { CHANNEL_FX, supportUses, advise, mitReport, MIT_PCT, PARTY_MIT, xform, mechSamples, autoPositions, pullKey, trackAt, KN_V, backfill, GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
+  const api = { CHANNEL_FX, supportUses, advise, mitReport, mitTable, MIT_PCT, PARTY_MIT, xform, mechSamples, autoPositions, pullKey, trackAt, KN_V, backfill, GROUND_FX, GROUND_END, rotation, gcdUptime, isAuto, configure, localize, needsNames, detectArena, edgeGap, fromFFLogs, FFL_JOB, Parser, analyze, buildStats, phaseStarts, bossAt, mitsAt, mitIndex, MIT_INFO, groupHits, sampleAt, statusAt, fmt, JOBS, ROLE, MITIGATION, decodeDamage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WipeScope = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -27,7 +27,7 @@
   </header>
   <aside><div class="roombar" id="roombar"></div><div id="pulls"></div></aside>
   <main>
-    <div class="vtabs" id="vtabs"><button data-v="cause" class="on">原因分析</button><button data-v="sup" title="軽減・バリア・ヒール（攻撃と同時の回復を含む）と、敵へのデバフだけを表示します">軽減・ヒール</button><button data-v="board" title="選んだトライの状況を盤面に写して、駒や範囲を動かして説明できます">ボード</button><button data-v="adv" title="試作：死亡の原因と、耐えるのに必要だった軽減・いつもの位置を表示します（ホストのみ）">アドバイス<sup>試作</sup></button><button data-v="rot">スキル回し</button></div>
+    <div class="vtabs" id="vtabs"><button data-v="cause" class="on">原因分析</button><button data-v="sup" title="軽減・バリア・ヒール（攻撃と同時の回復を含む）と、敵へのデバフだけを表示します">軽減・ヒール</button><button data-v="mtab" title="全体攻撃・タンク強攻撃の時刻とギミック名に沿って、誰がどの軽減・回復を使ったかを表にします">軽減表</button><button data-v="board" title="選んだトライの状況を盤面に写して、駒や範囲を動かして説明できます">ボード</button><button data-v="adv" title="試作：死亡の原因と、耐えるのに必要だった軽減・いつもの位置を表示します（ホストのみ）">アドバイス<sup>試作</sup></button><button data-v="rot">スキル回し</button></div>
     <div class="stage" id="stage">
       <canvas id="cv"></canvas>
       <div class="hud"><div class="mech" id="mech"></div><div class="boss" id="boss"></div></div>
@@ -49,6 +49,18 @@
         <button id="bNow" title="下のタイムラインで合わせた時点の状況で、このトライの盤面を作り直します">再生位置で作り直す</button>
       </div>
       <iframe id="bFrame" title="ボード"></iframe>
+    </div>
+    <div class="mtview" id="mtView">
+      <div class="bbar">
+        <b id="mtTitle"></b><span class="sp"></span>
+        <label class="ck"><input type="checkbox" id="mtHeal" checked> 回復</label>
+        <label class="ck" title="ソウルイーター・ホーリースピリットなど、攻撃と同時に自分だけを回復する技（アーサリースター・プネウマのように周りも回復するものは常に表示）"><input type="checkbox" id="mtAtk"> 攻撃と同時の自己回復</label>
+        <label class="ck" title="全体攻撃・タンク強攻撃以外の、詠唱のあるギミックも行として表示します"><input type="checkbox" id="mtCasts"> ほかのギミック</label>
+        <button id="mtCopy" title="タブ区切りでコピーします（スプレッドシートに貼り付けられます）">表をコピー</button>
+        <button id="mtPrint">印刷</button>
+      </div>
+      <div class="mtwrap" id="mtWrap"></div>
+      <div class="note mtnote" id="mtNote"></div>
     </div>
     <div class="lanes" id="lanesWrap"><canvas id="lanes"></canvas><div class="lanetip" id="laneTip" hidden></div></div>
     <div class="controls">
@@ -130,7 +142,7 @@
   <div class="grp" id="fflGrp">
     <div class="lbl">FF Logs のレポートから読み込む</div>
     <div class="row"><input type="text" id="fflUrl" placeholder="https://www.fflogs.com/reports/…"></div>
-    <div class="row"><button id="fflLoad" class="primary">読み込む</button><span id="fflState" class="note"></span></div>
+    <div class="row"><button id="fflLoad" class="primary">読み込む</button><button id="fflTable" title="読み込んで、ギミックの時刻に沿った軽減表（回復を含む）を開きます">軽減表を作る</button><span id="fflState" class="note"></span></div>
     <details class="sub" id="fflSetup"><summary>初回の設定（FF Logs の API クライアント）</summary>
       <ol class="note" style="padding-left:18px;margin:4px 0">
         <li><a href="https://www.fflogs.com/api/clients/" target="_blank" rel="noopener">FF Logs の API クライアント管理ページ</a>で「Create Client」</li>
@@ -1249,7 +1261,14 @@ async function fflImport(input) {
     }
     $('#status').textContent = `FF Logs: ${rep.title || rep.code} · ${fights.length} 戦を読み込みました`;
     stEl.textContent = '';
-  } catch (e) { stEl.textContent = 'エラー: ' + e.message; $('#status').textContent = 'FF Logs の読み込みに失敗しました'; }
+    // 「軽減表を作る」: open the table for the (last) fight read
+    let want = null;
+    try { want = sessionStorage.getItem('wipescope.ffl.view'); sessionStorage.removeItem('wipescope.ffl.view'); } catch (e) { /* ignore */ }
+    if (want === 'mtab') setView('mtab');
+  } catch (e) {
+    stEl.textContent = 'エラー: ' + e.message; $('#status').textContent = 'FF Logs の読み込みに失敗しました';
+    try { sessionStorage.removeItem('wipescope.ffl.view'); } catch (er) { /* ignore */ }
+  }
 }
 $('#fflRedirect').textContent = FFL.redirect;
 $('#fflClient').value = FFL.client;
@@ -1274,6 +1293,11 @@ $('#fflClient').addEventListener('keydown', (e) => { if (e.key === 'Enter') save
 $('#fflSave').onclick = saveFflClient;
 $('#fflUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') { saveFflClient(); fflImport($('#fflUrl').value); } });
 $('#fflLoad').onclick = () => { saveFflClient(); fflImport($('#fflUrl').value); };
+$('#fflTable').onclick = () => {
+  saveFflClient();
+  try { sessionStorage.setItem('wipescope.ffl.view', 'mtab'); } catch (e) { /* ignore */ }
+  fflImport($('#fflUrl').value);
+};
 fflHandleRedirect();
 
 // ---------- pull list ----------
@@ -1311,7 +1335,8 @@ function selectPull(i, autoplay) {
   if (a.root && a.root.death) { state.selDeath = a.root.death; renderRecap(); }
   drawTimeline();
   if (state.view === 'board') boardSync(false);
-  advDeath = null; advKey = ''; mrSel = null; updatePosBtn();
+  advDeath = null; advKey = ''; mrSel = null; mtKey = ''; updatePosBtn();
+  if (state.view === 'mtab') renderMtab();
   if (state.view === 'adv') { renderAdv(); advSeek(); }
 }
 
@@ -1601,18 +1626,20 @@ function ensurePact() {
     .then((t) => { PACT = t; PACT_RECAST = null; pactState = 'ready'; rotKey = ''; advKey = ''; renderRot(); renderAdv(); draw(); })
     .catch(() => { pactState = 'failed'; rotKey = ''; advKey = ''; renderRot(); renderAdv(); });
 }
-function rotAvailable() { return state.pulls.some((p) => p.pacts && p.pacts.length); }
+// the full rotation (and the advice built on it) comes from ACT logs only; FF Logs imports feed the mitigation views
+function rotAvailable() { return state.pulls.some((p) => p.pacts && p.pacts.length && p._source !== 'fflogs'); }
 // the board runs as its own page (board/), so not in an exported HTML file opened offline
 function boardAvailable() { return !window.__WS_EMBED && location.protocol !== 'file:' && state.pulls.length > 0; }
 // mitigation & healing view: works from the full action record (host) or the shared list (everyone)
 function supAvailable() { return state.pulls.some((p) => (p.pacts && p.pacts.length) || (p.psup && p.psup.length)); }
-const viewOk = (v) => v === 'cause' || ((v === 'rot' || v === 'adv') && rotAvailable()) || (v === 'sup' && supAvailable()) || (v === 'board' && boardAvailable());
+const viewOk = (v) => v === 'cause' || ((v === 'rot' || v === 'adv') && rotAvailable()) || ((v === 'sup' || v === 'mtab') && supAvailable()) || (v === 'board' && boardAvailable());
 function applyViewClass(v) {
   state.view = v;
   document.body.classList.toggle('view-rot', v === 'rot');
   document.body.classList.toggle('view-board', v === 'board');
   document.body.classList.toggle('view-sup', v === 'sup');
   document.body.classList.toggle('view-adv', v === 'adv');
+  document.body.classList.toggle('view-mtab', v === 'mtab');
   document.body.classList.toggle('view-lanes', v === 'rot' || v === 'sup');
   document.querySelectorAll('#vtabs button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
 }
@@ -1621,6 +1648,7 @@ function updateViewTabs() {
   $('#vtabs').hidden = !rot && !board && !sup;
   $('#vtabs [data-v=rot]').hidden = !rot;
   $('#vtabs [data-v=sup]').hidden = !sup;
+  $('#vtabs [data-v=mtab]').hidden = !sup;
   $('#vtabs [data-v=adv]').hidden = !rot;
   updatePosBtn();
   $('#vtabs [data-v=board]').hidden = !board;
@@ -1638,7 +1666,7 @@ function setView(v) {
   applyViewClass(v);
   if (v === 'rot' || v === 'adv') ensurePact();
   if (v === 'board') boardShow();
-  rotKey = ''; supKey = ''; advKey = ''; resize(); renderRot(); renderSup(); renderAdv();
+  rotKey = ''; supKey = ''; advKey = ''; mtKey = ''; resize(); renderRot(); renderSup(); renderAdv(); renderMtab();
   if (v === 'adv') advSeek();
 }
 document.querySelectorAll('#vtabs button').forEach((b) => (b.onclick = () => setView(b.dataset.v)));
@@ -1931,13 +1959,70 @@ function openPositions() {
 }
 function updatePosBtn() {
   const p = state.pulls[state.sel], b = $('#posBtn');
-  b.hidden = !(p && rotAvailable());
+  b.hidden = !(p && p.pacts && p.pacts.length);
   if (b.hidden) return;
   const cur = positionsOf(p);
   const order = p.party.filter((id) => cur[id]).sort((x, y) => POS_LIST.indexOf(cur[x]) - POS_LIST.indexOf(cur[y]));
   b.title = 'ポジション：' + order.map((id) => `${cur[id]} ${jobName(p, id)}`).join(' ／ ');
 }
 $('#posBtn').onclick = openPositions;
+
+// ---------- mitigation table (軽減表): who used which mitigation / heal for each attack, along the timeline ----------
+let mtKey = '';
+const MT_KIND = { raid: '全体', tb: 'タンク強攻撃', cast: '' };
+function mtColumns(p) {
+  const pos = positionsOf(p);
+  const order = (id) => { const i = POS_LIST.indexOf(pos[id]); return i < 0 ? 99 : i; };
+  return p.party.slice().sort((a, b) => order(a) - order(b) || byRole(p).indexOf(a) - byRole(p).indexOf(b)).map((id) => ({ id, lab: pos[id] || '' }));
+}
+function mtData(p) {
+  const a = state.analyses[state.pulls.indexOf(p)];
+  if (!a) return null;
+  return WS.mitTable(p, a, DB, { casts: $('#mtCasts').checked, attacks: $('#mtAtk').checked });
+}
+const mtOff = (ms) => { const s = Math.round(ms / 1000); return s === 0 ? '±0' : s < 0 ? '−' + -s : '+' + s; };
+function renderMtab() {
+  if (state.view !== 'mtab') return;
+  const p = state.pulls[state.sel];
+  if (!p) return;
+  const key = [state.sel, state.anon, namesState, posVersion, Object.keys(DB.shapes).length, $('#mtCasts').checked, $('#mtAtk').checked, $('#mtHeal').checked].join('|');
+  if (key === mtKey) return;
+  mtKey = key;
+  const data = mtData(p);
+  const cols = mtColumns(p), heal = $('#mtHeal').checked;
+  $('#mtTitle').textContent = `#${p.index} ${p.zone || ''}`;
+  if (!data || !data.rows.length) { $('#mtWrap').innerHTML = '<div class="note" style="padding:16px">全体攻撃・タンク強攻撃が見つかりませんでした。</div>'; $('#mtNote').textContent = ''; return; }
+  const head = `<tr><th class="t">時刻</th><th class="nm">ギミック</th><th>判定</th>${cols.map((c) => {
+    const j = p.jobs[c.id] || '?';
+    return `<th class="mc"><span class="mclab">${esc(c.lab || '—')}</span><i class="jchip" style="background:${COLORS[roleOf(j)]}">${esc(jobKana(j))}</i><span class="mcname">${esc(state.anon ? jobName(p, c.id) : (p.names[c.id] || '').split(' ')[0])}</span></th>`;
+  }).join('')}</tr>`;
+  const body = data.rows.map((r, i) => {
+    const cells = cols.map((c) => {
+      const items = (r.cells[c.id] || []).filter((x) => heal || x.kind !== 'heal');
+      return `<td>${items.map((x) => `<span class="mti k-${x.kind}${x.pet ? ' pet' : ''}" title="${esc(x.name)}（${mtOff(x.off)}秒${x.heal ? `・回復 ${fmtN(x.heal)}` : ''}${x.n > 1 ? `・${x.n}人` : ''}）">${esc(x.name)}<small>${mtOff(x.off)}</small></span>`).join('')}</td>`;
+    }).join('');
+    const verdict = r.verdict ? `<span class="mrbadge">${MR_TXT[r.verdict]}</span>` : '';
+    return `<tr class="mtr k-${r.kind}${r.verdict ? ' v-' + r.verdict : ''}" data-t="${r.t}"><td class="t">${fmt(r.t).replace(/\.\d$/, '')}</td>
+      <td class="nm">${esc(r.name)}<small>${MT_KIND[r.kind]}${DT_TXT[r.dt] ? '・' + DT_TXT[r.dt] : ''}</small></td><td>${verdict}</td>${cells}</tr>`;
+  }).join('');
+  $('#mtWrap').innerHTML = `<table class="mtable"><thead>${head}</thead><tbody>${body}</tbody></table>`;
+  $('#mtNote').innerHTML = `各マスは、その攻撃に向けて使った軽減（■）・敵へのデバフ（▼）・回復（●）と、攻撃からの秒数（−は攻撃の前）。軽減は次の攻撃に、攻撃の直後の回復はその攻撃に入れています（30秒以上前のものは入れていません${data.unplaced ? `。入らなかった使用 ${data.unplaced} 件` : ''}）。判定は「軽減・ヒール」タブと同じです。行をクリックすると、その時点の「軽減・ヒール」タブを開きます。列の並びは「ポジション」の設定（未設定なら自動の割り当て）です。${p._source === 'fflogs' ? '<br>FF Logs のデータはこのブラウザの中だけで使い、共有やナレッジには入れません。' : ''}`;
+  $('#mtWrap').querySelectorAll('.mtr').forEach((tr) => (tr.onclick = () => { setView('sup'); unfollow(); seek(Math.max(0, +tr.dataset.t - 2000)); }));
+}
+['mtCasts', 'mtAtk', 'mtHeal'].forEach((id) => ($('#' + id).onchange = () => { mtKey = ''; renderMtab(); }));
+// the table as tab-separated text (paste into a spreadsheet)
+$('#mtCopy').onclick = async () => {
+  const p = state.pulls[state.sel], data = p && mtData(p);
+  if (!data) return;
+  const cols = mtColumns(p), heal = $('#mtHeal').checked;
+  const lines = [['時刻', 'ギミック', '種類', '判定', ...cols.map((c) => `${c.lab ? c.lab + ' ' : ''}${jobName(p, c.id)}`)].join('\t')];
+  for (const r of data.rows) {
+    lines.push([fmt(r.t).replace(/\.\d$/, ''), r.name, MT_KIND[r.kind] + (DT_TXT[r.dt] ? '・' + DT_TXT[r.dt] : ''), r.verdict ? MR_TXT[r.verdict] : '',
+      ...cols.map((c) => (r.cells[c.id] || []).filter((x) => heal || x.kind !== 'heal').map((x) => `${x.name}(${mtOff(x.off)})`).join(' / '))].join('\t'));
+  }
+  try { await navigator.clipboard.writeText(lines.join('\n')); toast('軽減表をコピーしました（スプレッドシートに貼り付けられます）'); } catch (e) { toast('コピーできませんでした'); }
+};
+$('#mtPrint').onclick = () => window.print();
 
 // ---------- mechanic knowledge (ギミック単位), pooled for the advice ----------
 // Records per mechanic resolution (WS.mechSamples: layout, and per position label the position, outcome, markers,
@@ -1954,7 +2039,7 @@ var KN = (() => {
   const stamp = (p) => posVersion + '|' + Object.keys(DB.shapes).length;
   function ofPull(p) {
     const i = state.pulls.indexOf(p), a = state.analyses[i];
-    if (!a || !(p.pacts && p.pacts.length)) return [];
+    if (!a || !(p.pacts && p.pacts.length) || p._source === 'fflogs') return [];   // FF Logs data is never kept
     const c = fresh.get(p);
     if (c && c.stamp === stamp(p)) return c.samples;
     const samples = WS.mechSamples(p, a, positionsOf(p), DB.shapes);
@@ -1969,7 +2054,7 @@ var KN = (() => {
   // keep the loaded pulls' records in this browser (in the background, one pull at a time)
   let queue = [], busy = false;
   function keep(pulls) {
-    queue.push(...pulls.filter((p) => p.pacts && p.pacts.length));
+    queue.push(...pulls.filter((p) => p.pacts && p.pacts.length && p._source !== 'fflogs'));
     if (!busy) step();
   }
   async function step() {
