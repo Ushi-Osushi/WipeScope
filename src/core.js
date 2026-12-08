@@ -1531,7 +1531,7 @@
       // copies of one mechanic going off together (or in a quick ripple) are one event
       const ev = events.find((e) => e.name === g.name && g.t >= e.t - 1000 && g.t - e.last <= 1500);
       if (ev) { ev.hits.push(...hits); ev.last = Math.max(ev.last, g.t); ev.t = Math.min(ev.t, g.t); ev.srcs.add(g.src); }
-      else events.push({ t: g.t, last: g.t, id: g.id, name: g.name, hits: [...hits], aa, avoid, srcs: new Set([g.src]) });
+      else events.push({ t: g.t, last: g.t, id: g.id, name: g.name, hits: [...hits], aa, avoid, srcs: new Set([g.src]), boss: (pull.enemies[g.src] || {}).name || '' });
     }
     const out = [];
     for (const ev of events) {
@@ -1581,7 +1581,7 @@
         const w = dead.sort((a, b) => a.after / a.mhp - b.after / b.mhp)[0];
         need = { id: w.id, pct: Math.ceil((1 - (w.hp + w.shield) / w.dmg) * 1000) / 10, barrier: w.dmg - w.hp - w.shield + 1 };
       } else if (minRate < TIGHT) verdict = 'tight';
-      out.push({ t: ev.t, id: ev.id, name: ev.name, dt, n: targets.length, kind, tankbuster: kind === 'tb', avoid: ev.avoid, debuff, targets, mits, mitAvg, shieldAvg,
+      out.push({ t: ev.t, id: ev.id, name: ev.name, boss: ev.boss, dt, n: targets.length, kind, tankbuster: kind === 'tb', avoid: ev.avoid, debuff, targets, mits, mitAvg, shieldAvg,
         minRate, dmgMin: Math.min(...targets.map((x) => x.dmg)), dmgMax: Math.max(...targets.map((x) => x.dmg)), verdict, need, spare: [] });
     }
     out.sort((a, b) => a.t - b.t);
@@ -1632,9 +1632,30 @@
   // verdict; optionally the other cast mechanics as context rows. Each mitigation / heal goes to the attack it was
   // used for: mitigation (put up beforehand) to the next attack; a heal right after an attack, well before the
   // next one, to that attack (recovery). off = ms from the attack (minus = before it).
+  // how long a mitigation / heal-over-time lasted (ms): a placed field's time on the ground, else the status of the
+  // same name (or one that starts with it, 野戦治療の陣：効果) the user put up right then, else a known alias; 0 = instant
+  // effects that leave no status of their own in the log (or one only when it triggers), in seconds
+  const DUR_FIXED = { 'マクロコスモス': 15, 'ホロスコープ': 10, 'セラフィズム': 20, 'サモン・セラフィム': 20, '生命回生法': 10, '光の囁き': 21,
+    'アルケインクレスト': 5, 'インプロビゼーション': 15, '秘策': 15, 'Macrocosmos': 15, 'Horoscope': 10, 'Seraphism': 20, 'Summon Seraph': 20,
+    'Protraction': 10, 'Whispering Dawn': 21, 'Arcane Crest': 5, 'Improvisation': 15, 'Recitation': 15 };
+  const DUR_ALIAS = { '意気軒昂の策': '鼓舞', '疾風怒濤の計': '怒濤の計', 'Adloquium': 'Galvanize', 'Deployment Tactics': 'Galvanize', 'Expedient': 'Desperate Measures' };
+  function useDuration(pull, u) {
+    const g = GROUND_FX[normHex(u.id)];
+    if (g && g.dur) return g.dur;
+    // (a pet's statuses carry the pet as their source: matched by name alone)
+    const near = (pull.status || []).filter((x) => x.on && (x.src === u.src || (u.pet && !pull.party.includes(x.src) && !x.enemy)) && x.t >= u.t - 300 && x.t <= u.t + 1500 && x.dur > 0 && x.dur < 300);
+    const pick = (f) => near.filter(f).reduce((m, x) => Math.max(m, x.dur), 0);
+    const al = DUR_ALIAS[u.name];
+    const d = pick((x) => x.name === u.name) || pick((x) => x.name.startsWith(u.name)) || (al ? pick((x) => x.name === al) : 0) || DUR_FIXED[u.name] || 0;
+    return Math.round(d * 1000);
+  }
   function mitTable(pull, an, db, opts) {
     const o = opts || {};
-    const rows = mitReport(pull, an, db, { all: true }).map((e) => ({ t: e.t, id: e.id, name: e.name, kind: e.kind, dt: e.dt, n: e.n,
+    const rows = mitReport(pull, an, db, { all: true }).map((e) => ({ t: e.t, id: e.id, name: e.name, boss: e.boss, kind: e.kind, dt: e.dt, n: e.n,
+      // the hardest-hit person: damage before mitigation (logged ÷ what the mitigation let through), after it, the
+      // mitigation % and the barrier they had
+      rep: (() => { const x = e.targets.reduce((a, b) => (b.dmg / (b.keep || 1) > a.dmg / (a.keep || 1) ? b : a));
+        return { raw: Math.round(x.dmg / (x.keep || 1)), dmg: x.dmg, mit: Math.round((1 - x.keep) * 100), shield: x.shield, after: Math.max(0, x.after), mhp: x.mhp }; })(),
       avoid: e.avoid, debuff: e.debuff, tg: e.targets.map((x) => x.id), verdict: e.verdict, minRate: e.minRate, dmgMax: e.dmgMax, cells: {},
       // damage each person took (logged amount, a barrier's share included) and the HP left after it
       dmg: Object.fromEntries(e.targets.map((x) => [x.id, { d: x.dmg, after: Math.max(0, x.after), mhp: x.mhp, shield: x.shield, died: x.died || x.after <= 0 }])) }));
@@ -1647,7 +1668,7 @@
         if (rows.some((r) => r.kind !== 'cast' && r.name === c.name && Math.abs(r.t - end) < 4000)) continue;   // the attack's own row stands for it
         const same = rows.find((r) => r.kind === 'cast' && r.name === c.name && Math.abs(r.t - end) <= 1500);
         if (same) { same.copies++; continue; }
-        rows.push({ t: end, id: c.id, name: c.name, kind: 'cast', tg: [], cells: {}, copies: 1 });
+        rows.push({ t: end, id: c.id, name: c.name, boss: c.srcName || '', kind: 'cast', tg: [], cells: {}, copies: 1 });
       }
       rows.sort((a, b) => a.t - b.t);
     }
@@ -1670,7 +1691,7 @@
       else if (next && next.t - u.t <= 30000) row = next;
       else if (prev && u.t - prev.t <= 10000) row = prev;
       if (!row) { unplaced++; continue; }
-      (row.cells[u.src] = row.cells[u.src] || []).push({ name: u.name, kind: u.kind, off: u.t - row.t, heal: u.heal || 0, pet: !!u.pet, n: u.n || 0 });
+      (row.cells[u.src] = row.cells[u.src] || []).push({ name: u.name, kind: u.kind, off: u.t - row.t, t: u.t, dur: useDuration(pull, u), heal: u.heal || 0, pet: !!u.pet, n: u.n || 0 });
     }
     return { rows, unplaced };
   }

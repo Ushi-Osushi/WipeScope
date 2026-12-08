@@ -60,6 +60,7 @@
         </span><span class="sp"></span>
         <label class="ck mt-secOnly" title="ギミック（敵の詠唱・攻撃。AA を除く）やデバフの付与・発動がない秒を隠します"><input type="checkbox" id="mtIdle"> ギミックのない秒を隠す</label>
         <label class="ck" id="mtOnlyL" hidden title="GCD や攻撃アビリティを隠して、軽減・回復・敵へのデバフだけにします"><input type="checkbox" id="mtOnly"> 軽減・回復だけ</label>
+        <label class="ck mt-mechOnly" title="技名を表示します（オフにすると略称だけで、列が細くなります）"><input type="checkbox" id="mtNames"> 技名</label>
         <label class="ck"><input type="checkbox" id="mtDmg" checked> ダメージ</label>
         <label class="ck"><input type="checkbox" id="mtHeal" checked> 回復</label>
         <label class="ck mt-noSec" title="ソウルイーター・ホーリースピリットなど、攻撃と同時に自分だけを回復する技（アーサリースター・プネウマのように周りも回復するものは常に表示）"><input type="checkbox" id="mtAtk"> 攻撃と同時の自己回復</label>
@@ -1997,7 +1998,7 @@ $('#posBtn').onclick = openPositions;
 // Three ways to read it: ギミックごと (one row per attack, this pull), 1秒ごと (one row per second: everything
 // everyone pressed, what the enemies cast and what landed) and この会のまとめ (the pulls of this content in
 // this session lined up by mechanic: who used which mitigation, in how many of the pulls).
-var mtKey = '', mtMode = 'mech', mtScroll = {}, mtOnScreen = '', mtHide = new Set(), mtSecRows = [];
+var mtCopyRows = null, mtKey = '', mtMode = 'mech', mtScroll = {}, mtOnScreen = '', mtHide = new Set(), mtSecRows = [];
 try { mtMode = ['mech', 'sec', 'sum'].includes(localStorage.getItem('wipescope.mtmode')) ? localStorage.getItem('wipescope.mtmode') : 'mech'; } catch (e) { /* ignore */ }
 const MT_KIND = { raid: '全体', tb: 'タンク強攻撃', aa: 'AA', hit: '', cast: '詠唱' };
 const MT_SUP = { mit: '軽減', heal: '回復', boss: '敵へのデバフ' };
@@ -2050,10 +2051,20 @@ const mtColKey = (c) => (c.lb || c.k === 'LB' ? 'LB' : c.k || c.id);
 function renderMtPeople(chips) {
   const el = $('#mtPeople');
   const on = chips.filter((c) => !mtHide.has(c.k)).length;
-  el.innerHTML = `<span class="lbl">表示する人</span><button class="mtall${on === chips.length ? ' on' : ''}" data-a="all">全員</button><button class="mtall${on ? '' : ' on'}" data-a="none">なし</button>`
+  const roleSet = (r) => chips.filter((c) => c.job && roleOf(c.job) === r);
+  const isOnly = (r) => { const m = roleSet(r); return m.length && chips.every((c) => mtHide.has(c.k) !== m.includes(c)); };
+  el.innerHTML = `<span class="lbl">表示する人</span><button class="mtall${on === chips.length ? ' on' : ''}" data-a="all">全員</button>`
+    + [['tank', 'タンク'], ['healer', 'ヒーラー'], ['dps', 'DPS']].filter(([r]) => roleSet(r).length).map(([r, t]) => `<button class="mtall mtrole${isOnly(r) ? ' on' : ''}" data-a="role:${r}" style="--rc:${COLORS[r]}">${t}</button>`).join('')
+    + `<button class="mtall${on ? '' : ' on'}" data-a="none">なし</button><span class="mtsep"></span>`
     + chips.map((c) => `<button class="mtp${mtHide.has(c.k) ? '' : ' on'}" data-k="${esc(c.k)}" title="${esc(c.title || '')}"><b>${esc(c.lab)}</b>${c.job ? `<i class="jchip" style="background:${COLORS[roleOf(c.job)]}">${esc(jobKana(c.job))}</i>` : ''}${esc(c.name || '')}</button>`).join('');
   el.querySelectorAll('.mtp').forEach((b) => (b.onclick = () => { const k = b.dataset.k; if (mtHide.has(k)) mtHide.delete(k); else mtHide.add(k); mtKey = ''; renderMtab(); }));
-  el.querySelectorAll('.mtall').forEach((b) => (b.onclick = () => { if (b.dataset.a === 'all') mtHide.clear(); else chips.forEach((c) => mtHide.add(c.k)); mtKey = ''; renderMtab(); }));
+  el.querySelectorAll('.mtall').forEach((b) => (b.onclick = () => {
+    const act = b.dataset.a;
+    if (act === 'all') mtHide.clear();
+    else if (act.startsWith('role:')) { const m = roleSet(act.slice(5)); chips.forEach((c) => (m.includes(c) ? mtHide.delete(c.k) : mtHide.add(c.k))); }
+    else chips.forEach((c) => mtHide.add(c.k));
+    mtKey = ''; renderMtab();
+  }));
 }
 const mtChip = (p, c) => (c.lb ? { k: 'LB', lab: 'LB', name: 'リミットブレイク' }
   : { k: c.id, lab: c.lab || '—', job: p.jobs[c.id], name: state.anon ? jobName(p, c.id) : (p.names[c.id] || '').split(' ')[0] });
@@ -2064,7 +2075,7 @@ function renderMtab() {
   if (!p) return;
   const sess = mtSession(p);
   if (mtMode === 'sum' && sess.length < 2) mtMode = 'mech';
-  const key = [mtMode, state.sel, state.pulls.length, state.anon, namesState, pactState, posVersion, Object.keys(DB.shapes).length, [...mtShown()].join(), $('#mtAtk').checked, $('#mtHeal').checked, $('#mtDmg').checked, $('#mtOnly').checked, $('#mtIdle').checked, [...mtHide].join()].join('|');
+  const key = [mtMode, state.sel, state.pulls.length, state.anon, namesState, pactState, posVersion, Object.keys(DB.shapes).length, [...mtShown()].join(), $('#mtAtk').checked, $('#mtHeal').checked, $('#mtDmg').checked, $('#mtOnly').checked, $('#mtIdle').checked, $('#mtNames').checked, [...mtHide].join(), window.innerWidth < 700].join('|');
   if (key === mtKey) return;
   // each table (mode × pull) keeps its own scroll position
   const wrap = $('#mtWrap'), tk = mtMode + '|' + state.sel;
@@ -2080,31 +2091,127 @@ function renderMtab() {
   mtCur = null; mtSync(true);
 }
 
-// ギミックごと: one row per attack (and per cast-only mechanic) of this pull
+// ギミックごと (LoPo-style): time and enemy attack on the left, one lane per person on the right where each
+// mitigation / heal sits at the moment it was used with a bar as long as it lasted. Rows are the attacks (with
+// a time-only row where uses fall in a long gap); between rows the lanes are on a time scale.
+var mtMechY = null;
+const MT_ABBR = (n) => String(n).replace(/[・：:\s]/g, '').slice(0, 2);
 function renderMtMech(p) {
-  const data = mtData(p);
+  const full = mtTableOf(p), data = mtData(p);
   let cols = mtColumns(p);
-  const heal = $('#mtHeal').checked, dmgOn = mtDmgOn();
-  if (!data || !data.rows.length) { $('#mtWrap').innerHTML = '<div class="note" style="padding:16px">敵から受けた攻撃が見つかりませんでした。</div>'; $('#mtNote').textContent = ''; $('#mtPeople').innerHTML = ''; return; }
-  // the LB column only when a limit break shows up in the table
-  if (cols.length && cols[cols.length - 1].lb && !data.rows.some((r) => r.cells[p.lb])) cols.pop();
+  const heal = $('#mtHeal').checked, dmgOn = mtDmgOn(), names = $('#mtNames').checked;
+  const a = state.analyses[state.sel];
+  mtMechY = null;
+  if (!data || !full || !data.rows.length) { $('#mtWrap').innerHTML = '<div class="note" style="padding:16px">敵から受けた攻撃が見つかりませんでした。</div>'; $('#mtNote').textContent = ''; $('#mtPeople').innerHTML = ''; return; }
+  // every use (also those answering rows hidden by the kind filter), with its absolute time
+  const uses = [];
+  for (const r of full.rows) for (const [id, xs] of Object.entries(r.cells)) for (const x of xs) if (heal || x.kind !== 'heal') uses.push(Object.assign({ id }, x));
+  if (cols.length && cols[cols.length - 1].lb && !uses.some((u) => u.id === p.lb)) cols.pop();
   renderMtPeople(cols.map((c) => mtChip(p, c)));
   cols = cols.filter((c) => !mtHide.has(mtColKey(c)));
-  const head = `<tr><th class="t">時刻</th><th class="nm">ギミック</th><th>判定</th>${dmgOn ? '<th class="dm">ダメージ</th>' : ''}${cols.map((c) => mtHead(p, c)).join('')}</tr>`;
-  const body = data.rows.map((r) => {
-    const cells = cols.map((c) => {
-      const items = (r.cells[c.id] || []).filter((x) => heal || x.kind !== 'heal');
-      const taken = dmgOn && r.dmg && r.dmg[c.id] ? mtTaken(r.dmg[c.id]) : '';
-      return `<td>${taken}${items.map((x) => `<span class="mti k-${x.kind}${x.pet ? ' pet' : ''}" title="${esc(x.name)}（${mtOff(x.off)}秒${x.heal ? `・回復 ${fmtN(x.heal)}` : ''}${x.n > 1 ? `・${x.n}人` : ''}）">${esc(x.name)}<small>${mtOff(x.off)}</small></span>`).join('')}</td>`;
+  const shownU = uses.filter((u) => cols.some((c) => c.id === u.id)).sort((x, y) => x.t - y.t);
+  // rows: the attacks, plus a time-only row where uses fall in a gap of more than 8 s between attacks
+  const rows = data.rows.map((r) => Object.assign({ type: 'atk' }, r));
+  const ts = rows.map((r) => r.t);
+  const bounds = [-Infinity, ...ts, Infinity];
+  for (let i = 0; i + 1 < bounds.length; i++) {
+    const lo = bounds[i], hi = bounds[i + 1];
+    if (hi - lo <= 8000) continue;
+    let last = -Infinity;
+    for (const u of shownU) {
+      if (u.t <= lo + 3000 || u.t >= hi - 3000 || u.t - last < 4000) continue;
+      rows.push({ type: 'gap', t: u.t, cells: {} }); last = u.t;
+    }
+  }
+  rows.sort((x, y) => x.t - y.t);
+  // geometry
+  const H = 38, HH = 54, ICON = 22, SLOT = names ? 104 : 28;
+  // narrow screens (phones): slimmer left columns so the lanes stay in view
+  const narrow = window.innerWidth < 700;
+  const fixed = (narrow ? [18, 44, 128] : [28, 58, 230]).concat(dmgOn ? (narrow ? [74, 112] : [92, 150]) : []);
+  const fixedW = fixed.reduce((s, w) => s + w, 0);
+  const cy = rows.map((r, i) => HH + i * H + H / 2);
+  const Y = (t) => {
+    if (t <= rows[0].t) return Math.max(HH + 2, cy[0] - (rows[0].t - t) / 1000 * 3);
+    for (let i = 0; i + 1 < rows.length; i++) {
+      if (t < rows[i + 1].t) { const span = rows[i + 1].t - rows[i].t; return span > 0 ? cy[i] + (cy[i + 1] - cy[i]) * (t - rows[i].t) / span : cy[i]; }
+    }
+    return cy[cy.length - 1] + (t - rows[rows.length - 1].t) / 1000 * 3;
+  };
+  mtMechY = Y;
+  // lanes: uses that would overlap move to the next slot to the right
+  const lanes = cols.map((c) => {
+    const slots = [], items = [];
+    for (const u of shownU.filter((x) => x.id === c.id)) {
+      const y0 = Y(u.t) - ICON / 2, y1 = u.dur ? Math.max(y0 + ICON, Y(u.t + u.dur)) : y0 + ICON;
+      let s = slots.findIndex((end) => end <= y0 - 2);
+      if (s < 0) { s = slots.length; slots.push(0); }
+      slots[s] = Math.max(y0 + ICON, y1);
+      items.push({ u, y0, y1, s });
+    }
+    return { c, items, w: Math.max(names ? 118 : 72, slots.length * SLOT + 10) };
+  });
+  let x = fixedW;
+  for (const l of lanes) { l.x = x; x += l.w; }
+  const roleC = (c) => (c.lb ? 'var(--warn)' : COLORS[roleOf(p.jobs[c.id])]);
+  const tpl = fixed.concat(lanes.map((l) => l.w)).map((w) => w + 'px').join(' ');
+  // header
+  const stk = (i) => (i < 3 ? ` stk" style="left:${fixed.slice(0, i).reduce((s, w) => s + w, 0)}px` : '');
+  let html = `<div class="lph ph${stk(0)}"></div><div class="lph${stk(1)}">時間</div><div class="lph${stk(2)}">敵の攻撃</div>`
+    + (dmgOn ? '<div class="lph num">元のダメージ</div><div class="lph num">軽減後ダメージ</div>' : '')
+    + lanes.map((l) => {
+      const c = l.c;
+      if (c.lb) return `<div class="lph lane" style="--rc:${roleC(c)}"><span class="mclab">LB</span><span class="mcname">リミットブレイク</span></div>`;
+      const j = p.jobs[c.id] || '?';
+      return `<div class="lph lane" style="--rc:${roleC(c)}"><span class="mclab">${esc(c.lab || '—')}</span><i class="jchip" style="background:${COLORS[roleOf(j)]}">${esc(jobKana(j))}</i><span class="mcname">${esc(state.anon ? jobName(p, c.id) : (p.names[c.id] || '').split(' ')[0])}</span></div>`;
     }).join('');
-    const verdict = r.verdict ? `<span class="mrbadge">${MR_TXT[r.verdict]}</span>` : '';
-    const dm = dmgOn ? `<td class="dm">${r.dmgMax ? `${fmtN(r.dmgMax)}<small>最大・${r.n}人</small>` : ''}</td>` : '';
-    return `<tr class="mtr k-${r.kind}${r.verdict ? ' v-' + r.verdict : ''}" data-t="${r.t}"><td class="t">${mtSec(r.t)}</td>
-      <td class="nm">${esc(r.name)}${mtX(r)}<small>${esc(mtKindText(r))}</small></td><td>${verdict}</td>${dm}${cells}</tr>`;
-  }).join('');
-  $('#mtWrap').innerHTML = `<table class="mtable"><thead>${head}</thead><tbody>${body}</tbody></table>`;
-  $('#mtNote').innerHTML = `行は敵から受けたダメージをギミックごとに分けたもの（全体攻撃・タンク強攻撃・AA・個別の被弾・デバフで発動したもの）と、詠唱のみのギミックです。各マスは、その攻撃に向けて使った軽減（■）・敵へのデバフ（▼）・回復（●）と、攻撃からの秒数（−は攻撃の前）。${dmgOn ? '赤い数字はその人が受けたダメージ（バリアで防いだ分を含む）と、受けた後の残りHPです。' : ''}軽減は次の全体攻撃・タンク強攻撃に、攻撃の直後の回復はその攻撃に（1〜2人への回復は、その人が直前に受けた攻撃に）入れています（30秒以上前のものは入れていません${data.unplaced ? `。入らなかった使用 ${data.unplaced} 件` : ''}）。判定は「軽減・ヒール」タブと同じです。行をクリックすると、その時点の「軽減・ヒール」タブを開きます。列の並びは「ポジション」の設定（未設定なら自動の割り当て）です。${p._source === 'fflogs' ? '<br>FF Logs のデータはこのブラウザの中だけで使い、共有やナレッジには入れません。' : ''}`;
-  $('#mtWrap').querySelectorAll('.mtr').forEach((tr) => (tr.onclick = () => { setView('sup'); unfollow(); seek(Math.max(0, +tr.dataset.t - 2000)); }));
+  // phase column: consecutive rows under the same enemy name
+  const groups = [];
+  rows.forEach((r, i) => {
+    const b = r.type === 'gap' ? null : r.boss || '';
+    const g = groups[groups.length - 1];
+    if (g && (b === null || b === g.b)) g.n++; else groups.push({ b: b || '', from: i, n: 1 });
+  });
+  for (const g of groups) html += `<div class="lpc ph stk" style="left:0;grid-row:${g.from + 2} / span ${g.n}" title="${esc(g.b)}"><span>${esc(g.b)}</span></div>`;
+  rows.forEach((r, i) => {
+    const gr = `grid-row:${i + 2}`;
+    const cls = r.type === 'gap' ? 'gap' : 'k-' + r.kind;
+    html += `<div class="lpc t stk ${cls}" style="left:${fixed[0]}px;${gr}" data-t="${r.t}">${mtSec(r.t)}</div>`;
+    if (r.type === 'gap') {
+      html += `<div class="lpc nm stk gap" style="left:${fixed[0] + fixed[1]}px;${gr}" data-t="${r.t}"></div>`;
+      if (dmgOn) html += `<div class="lpc num gap" style="${gr}"></div><div class="lpc num gap" style="${gr}"></div>`;
+    } else {
+      html += `<div class="lpc nm stk ${cls}" style="left:${fixed[0] + fixed[1]}px;${gr}" data-t="${r.t}"><b>${esc(r.name)}${mtX(r)}</b><small>${esc(mtKindText(r))}</small></div>`;
+      if (dmgOn) {
+        const rp = r.rep;
+        const tip = rp ? Object.entries(r.dmg || {}).map(([id, d]) => `${jobName(p, id)}：${fmtN(d.d)}（残${Math.round(d.after / d.mhp * 100)}%${d.died ? '・戦闘不能' : ''}）`).join('\n') : '';
+        html += `<div class="lpc num ${cls}" style="${gr}" data-t="${r.t}">${rp ? `<b class="raw">${rp.raw.toLocaleString()}</b>` : ''}</div>`
+          + `<div class="lpc num aft ${cls} ${r.verdict ? 'v-' + r.verdict : ''}" style="${gr}" data-t="${r.t}" title="${esc(tip)}">${rp ? `<span class="big">${r.verdict ? `<em>${MR_TXT[r.verdict]}</em>` : ''}<b>${rp.dmg.toLocaleString()}</b></span><small>${rp.mit > 0 ? `▼${rp.mit}%` : ''}${rp.shield ? `${rp.mit > 0 ? '｜' : ''}バリア ${fmtN(rp.shield)}` : ''}</small>` : ''}</div>`;
+      }
+    }
+    for (const l of lanes) html += `<div class="lpc lane ${cls}" style="${gr};--rc:${roleC(l.c)}" data-t="${r.t}"></div>`;
+  });
+  // marks over the lanes
+  let marks = '';
+  for (const l of lanes) {
+    const rc = roleC(l.c);
+    for (const it of l.items) {
+      const u = it.u, left = l.x + 5 + it.s * SLOT;
+      const tip = `${u.name}（${mtSec(u.t)}${u.dur ? `・効果 ${Math.round(u.dur / 1000)}秒` : ''}${u.heal ? `・回復 ${fmtN(u.heal)}` : ''}${u.n > 1 ? `・${u.n}人` : ''}${u.pet ? '・ペット' : ''}）`;
+      if (u.dur) marks += `<div class="lpb" style="left:${left + ICON / 2 - 2}px;top:${it.y0 + ICON}px;height:${Math.max(0, it.y1 - it.y0 - ICON)}px;background:${rc}"></div>`;
+      marks += `<div class="lpi k-${u.kind}${u.pet ? ' pet' : ''}" style="left:${left}px;top:${it.y0}px;--rc:${rc}" title="${esc(tip)}"><i>${esc(MT_ABBR(u.name))}</i>${names ? `<span>${esc(u.name)}</span>` : ''}</div>`;
+    }
+    for (const d of (a && a.deaths) || []) if (d.id === l.c.id) marks += `<div class="lpko" style="left:${l.x + l.w - 20}px;top:${Y(d.t) - 9}px" title="戦闘不能（${mtSec(d.t)}）">✕</div>`;
+  }
+  const bottom = Math.max(HH + rows.length * H, ...lanes.flatMap((l) => l.items.map((it) => it.y1 + 6)));
+  $('#mtWrap').innerHTML = `<div class="lp" style="grid-template-columns:${tpl};grid-template-rows:${HH}px repeat(${rows.length}, ${H}px);min-height:${bottom}px;width:${x}px">${html}<div class="lpm">${marks}<div class="lpnow" hidden></div></div></div>`;
+  $('#mtNote').innerHTML = `左は敵の攻撃（全体攻撃・タンク強攻撃・AA・個別の被弾・デバフで発動したもの・詠唱のみのギミック）で、右の列は人ごとに、軽減（■）・回復（●）・敵へのデバフ（▲）を使った時刻に置き、効果が続いた間を縦の棒で示しています（行と行の間は時間の比率どおり、攻撃のない時間が長いところには時刻だけの行を入れています。重なるものは右に並べます）。${dmgOn ? '元のダメージは最も大きく受けた人の、軽減がなかった場合の推定値で、軽減後はその人が実際に受けたダメージ（バリアで防いだ分を含む）・軽減率・バリアです。色は判定（緑：耐えた・黄：ギリギリ・赤：不足）。軽減後ダメージにマウスを重ねると全員の被ダメージが出ます。' : ''}✕ は戦闘不能。行をクリックすると、その時点の「軽減・ヒール」タブを開きます。${p._source === 'fflogs' ? '<br>FF Logs のデータはこのブラウザの中だけで使い、共有やナレッジには入れません。' : ''}`;
+  $('#mtWrap .lp').onclick = (e) => { const c = e.target.closest('[data-t]'); if (c) { setView('sup'); unfollow(); seek(Math.max(0, +c.dataset.t - 2000)); } };
+  mtCopyRows = () => {
+    const head = ['時刻', '敵の攻撃', '種類', '元のダメージ', '軽減後ダメージ', '軽減率', 'バリア', '判定', ...cols.map((c) => (c.lb ? 'LB' : `${c.lab ? c.lab + ' ' : ''}${jobName(p, c.id)}`))];
+    return [head].concat(data.rows.map((r) => [mtSec(r.t), r.name + (r.copies > 1 ? ` ×${r.copies}` : ''), mtKindText(r), r.rep ? r.rep.raw : '', r.rep ? r.rep.dmg : '', r.rep ? r.rep.mit + '%' : '', r.rep ? r.rep.shield : '', r.verdict ? MR_TXT[r.verdict] : '',
+      ...cols.map((c) => (r.cells[c.id] || []).filter((u) => heal || u.kind !== 'heal').map((u) => `${u.name}(${mtOff(u.off)})`).join(' / '))]));
+  };
 }
 
 // 1秒ごと: every second of this pull
@@ -2217,8 +2324,18 @@ function renderMtSum(p, sess) {
 }
 
 // 1秒ごと: the second being played is marked (and kept in view while playing)
+window.addEventListener('resize', () => { if (state.view === 'mtab') renderMtab(); });
 var mtCur = null;
 function mtSync(force) {
+  if (state.view === 'mtab' && mtMode === 'mech' && mtMechY) {
+    const ln = $('#mtWrap .lpnow');
+    if (!ln) return;
+    const y = mtMechY(state.t);
+    ln.hidden = false; ln.style.top = y + 'px';
+    const w = $('#mtWrap');
+    if (state.playing && (y < w.scrollTop + 60 || y > w.scrollTop + w.clientHeight * 0.8)) w.scrollTop = Math.max(0, y - w.clientHeight * 0.35);
+    return;
+  }
   if (state.view !== 'mtab' || mtMode !== 'sec') return;
   const s = Math.floor(state.t / 1000);
   if (!force && mtCur && +mtCur.dataset.s === s) return;
@@ -2235,10 +2352,15 @@ function mtSync(force) {
     if (top < w.scrollTop || top > w.scrollTop + w.clientHeight * 0.7) w.scrollTop = Math.max(0, top - w.clientHeight * 0.3);
   }
 }
-['mtAtk', 'mtHeal', 'mtDmg', 'mtOnly', 'mtIdle'].forEach((id) => ($('#' + id).onchange = () => { mtKey = ''; renderMtab(); }));
+['mtAtk', 'mtHeal', 'mtDmg', 'mtOnly', 'mtIdle', 'mtNames'].forEach((id) => ($('#' + id).onchange = () => { mtKey = ''; renderMtab(); }));
 document.querySelectorAll('.mtkinds input').forEach((x) => (x.onchange = () => { mtKey = ''; renderMtab(); }));
 // the table on screen as tab-separated text (paste into a spreadsheet)
 $('#mtCopy').onclick = async () => {
+  if (mtMode === 'mech' && mtCopyRows) {
+    const lines = mtCopyRows().map((r) => r.join('\t'));
+    try { await navigator.clipboard.writeText(lines.join('\n')); toast('軽減表をコピーしました（スプレッドシートに貼り付けられます）'); } catch (e) { toast('コピーできませんでした'); }
+    return;
+  }
   const tb = $('#mtWrap table');
   if (!tb) return;
   const txt = (el) => (el.tagName === 'TH' ? [...el.childNodes].map((n) => n.textContent.trim()).filter(Boolean).join(' ')

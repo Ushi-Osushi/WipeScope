@@ -576,3 +576,61 @@ body.view-mtab .stage, body.view-mtab .lanes { display: none !important; }
 .mtx { margin-left: 4px; font: 700 11px var(--num); color: var(--accent); }
 .mte.deb { color: var(--cv-debuff-line); }
 .mte.exp { color: var(--warn); font-weight: 700; }
+/* 軽減表・ギミックごと（時刻と敵の攻撃を左、人ごとの列に軽減を時刻の位置で置き、効果時間を縦棒で） */
+.mtview:not(.m-mech) .mt-mechOnly { display: none; }
+.lp { display: grid; position: relative; font-size: 12px; }
+.lph { position: sticky; top: 0; z-index: 4; background: var(--bg); border-bottom: 1px solid var(--line-2); color: var(--faint); display: flex; align-items: center; padding: 0 8px; white-space: nowrap; }
+.lph.stk { z-index: 5; }
+.lph.num { justify-content: flex-end; }
+.lph.lane { border-top: 3px solid var(--rc); justify-content: flex-start; gap: 4px; border-left: 1px solid var(--line); overflow: hidden; }
+.lph.lane .mclab { font: 700 14px var(--num); color: var(--ink); }
+.lph.lane .mcname { color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
+.lpc { border-bottom: 1px solid var(--line); padding: 0 8px; display: flex; flex-direction: column; justify-content: center; min-width: 0; cursor: pointer; }
+.lpc.stk { position: sticky; z-index: 3; background: var(--bg); }
+.lpc.ph { cursor: default; padding: 0; align-items: center; justify-content: center; border-right: 1px solid var(--line); overflow: hidden; }
+.lpc.ph span { writing-mode: vertical-rl; font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 100%; letter-spacing: .05em; }
+.lpc.t { font: 14px var(--num); color: var(--dim); }
+.lpc.t.gap { color: var(--faint); font-size: 12px; }
+.lpc.nm b { font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lpc.nm small { color: var(--faint); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lpc.nm.k-aa b, .lpc.nm.k-hit b { font-weight: 400; color: var(--dim); }
+.lpc.nm.k-cast b { font-weight: 400; color: var(--dim); }
+.lpc.nm.k-raid::before, .lpc.nm.k-tb::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; background: var(--cv-zone-line); }
+.lpc.nm.k-tb::before { background: var(--cv-debuff-line); }
+.lpc.num { align-items: flex-end; font-family: var(--num); }
+.lpc.num .raw { font: 400 15px var(--num); color: var(--ink); }
+.lpc.aft b { font: 700 15px var(--num); color: var(--ok); }
+.lpc.aft small { font-size: 10px; color: var(--faint); white-space: nowrap; }
+.lpc.aft small em { font-style: normal; margin-left: 4px; color: var(--dim); }
+.lpc.aft.v-short b, .lpc.aft.v-short em { color: var(--fail); }
+.lpc.aft.v-tight b, .lpc.aft.v-tight em { color: var(--warn); }
+.lpc.aft.k-aa b, .lpc.aft.k-hit b { font-weight: 400; font-size: 13px; color: var(--dim); }
+.lpc.aft.k-hit.v-short b { color: var(--fail); }
+.lpc.lane { border-left: 1px solid var(--line); background: color-mix(in srgb, var(--rc) 4%, transparent); }
+.lpc.gap { border-bottom-style: dashed; }
+.lp > .lpc:hover, .lp > .lpc:hover ~ .lpc { }
+.lpm { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.lpi { position: absolute; display: flex; align-items: center; gap: 4px; pointer-events: auto; cursor: default; max-width: 100px; }
+.lpi i { flex: none; width: 22px; height: 22px; display: grid; place-items: center; font-size: 10px; font-weight: 700; line-height: 1; font-style: normal; color: #fff;
+  background: color-mix(in srgb, var(--rc) 70%, #000); border: 1.5px solid var(--rc); border-radius: 4px; letter-spacing: -.05em; }
+.lpi.k-heal i { border-radius: 50%; }
+.lpi.k-boss i { border-style: dashed; background: color-mix(in srgb, var(--cv-debuff-line) 55%, #000); border-color: var(--cv-debuff-line); }
+.lpi.pet i { background: transparent; color: var(--rc); }
+.lpi span { font-size: 11px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: color-mix(in srgb, var(--bg) 80%, transparent); padding: 0 2px; }
+.lpb { position: absolute; width: 4px; border-radius: 2px; opacity: .85; }
+.lpko { position: absolute; width: 18px; height: 18px; display: grid; place-items: center; color: #fff; background: var(--fail); font-size: 11px; font-weight: 700; border-radius: 50%; pointer-events: auto; }
+.lpnow { position: absolute; left: 0; right: 0; height: 0; border-top: 2px solid var(--accent); z-index: 1; }
+.mtppl .mtrole.on { border-color: var(--rc); }
+.mtppl .mtrole { border-left: 3px solid var(--rc); }
+.mtppl .mtsep { width: 1px; height: 18px; background: var(--line-2); margin: 0 4px; }
+@media print { body.view-mtab .lp { font-size: 10px; } body.view-mtab .lph, body.view-mtab .lpc.stk { position: static; } }
+.lpc.num { overflow: hidden; }
+.lpc.aft .big { display: flex; align-items: baseline; gap: 6px; }
+.lpc.aft .big em { font: 400 10px var(--num); color: var(--faint); font-style: normal; }
+@media (max-width: 820px) {
+  .mtview .mtwrap { min-height: 62vh; }
+  .lpc.t { font-size: 12px; padding: 0 4px; }
+  .lpc.nm { padding: 0 6px; }
+  .lpc.num .raw, .lpc.aft b { font-size: 13px; }
+  .lph { padding: 0 4px; font-size: 11px; }
+}
