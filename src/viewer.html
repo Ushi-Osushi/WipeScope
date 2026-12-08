@@ -2104,8 +2104,7 @@ function renderMtMech(p) {
   mtMechY = null;
   if (!data || !full || !data.rows.length) { $('#mtWrap').innerHTML = '<div class="note" style="padding:16px">敵から受けた攻撃が見つかりませんでした。</div>'; $('#mtNote').textContent = ''; $('#mtPeople').innerHTML = ''; return; }
   // every use (also those answering rows hidden by the kind filter), with its absolute time
-  const uses = [];
-  for (const r of full.rows) for (const [id, xs] of Object.entries(r.cells)) for (const x of xs) if (heal || x.kind !== 'heal') uses.push(Object.assign({ id }, x));
+  const uses = full.all.filter((u) => heal || u.kind !== 'heal');
   if (cols.length && cols[cols.length - 1].lb && !uses.some((u) => u.id === p.lb)) cols.pop();
   renderMtPeople(cols.map((c) => mtChip(p, c)));
   cols = cols.filter((c) => !mtHide.has(mtColKey(c)));

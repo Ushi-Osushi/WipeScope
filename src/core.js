@@ -1351,7 +1351,7 @@
     'Radiant Aegis', 'Improvisation', 'Improvised Finish', 'Second Wind', 'Bloodbath', "Nature's Minne", 'Curing Waltz',
   ]);
   // heals that work over time or later (no heal number when used)
-  const SUP_HEAL = new Set(['マクロコスモス', 'Macrocosmos', 'リタージー・オブ・ベル', 'Liturgy of the Bell', 'マントラ', 'セラフィズム', 'クラーシス', 'ゾーエ', '地神のミンネ', 'Mantra', 'Seraphism', 'Krasis', 'Zoe', "Nature's Minne",
+  const SUP_HEAL = new Set(['マクロコスモス', 'Macrocosmos', 'ミクロコスモス', 'Microcosmos', 'リタージー・オブ・ベル', 'Liturgy of the Bell', 'マントラ', 'セラフィズム', 'クラーシス', 'ゾーエ', '地神のミンネ', 'Mantra', 'Seraphism', 'Krasis', 'Zoe', "Nature's Minne",
     'リジェネ', 'メディカラ', '光の囁き', 'アサイラム', 'アーサリースター', 'リタージー・オブ・ベル', 'マクロコスモス',
     'ホロスコープ', 'アスペクト・ベネフィク', 'フィジス', 'フィジスII', 'オーロラ', 'エーテルパクト', 'シナストリー', 'カルディア', 'フィロソフィア',
     'Regen', 'Whispering Dawn', 'Asylum', 'Earthly Star', 'Liturgy of the Bell', 'Macrocosmos', 'Horoscope', 'Aspected Benefic',
@@ -1673,11 +1673,14 @@
       rows.sort((a, b) => a.t - b.t);
     }
     let unplaced = 0;
+    const all = [];   // every use with its time and how long it lasted (the lanes draw these, placed or not)
     for (const u of supportUses(pull)) {
       // attacks that heal only their user (Soul Eater, Holy Spirit …) only when asked; ones that heal others
       // (Earthly Star, Pneuma …) are part of the healing plan
       // (an attack that is on the list for what it sets up, like Macrocosmos, heals nobody right away: it stays)
       if (u.atk && !o.attacks && u.h && u.h.length && u.h.every(([tg]) => tg === u.src)) continue;
+      const dur = useDuration(pull, u);
+      all.push({ id: u.src, name: u.name, kind: u.kind, t: u.t, dur, heal: u.heal || 0, pet: !!u.pet, n: u.n || 0 });
       const next = hits.find((r) => r.t >= u.t - 300);
       let prev = null;
       for (const r of hits) if (r.t < u.t - 300) prev = r; else break;
@@ -1690,10 +1693,16 @@
       else if (u.kind === 'heal' && prev && u.t - prev.t <= 6000 && (!next || next.t - u.t > 8000)) row = prev;
       else if (next && next.t - u.t <= 30000) row = next;
       else if (prev && u.t - prev.t <= 10000) row = prev;
+      // far from any party-wide attack or tankbuster (long stretches of spreads and debuffs): the nearest attack row
+      if (!row) {
+        let best = null;
+        for (const r of rows) if (r.kind !== 'cast' && (!best || Math.abs(r.t - u.t) < Math.abs(best.t - u.t))) best = r;
+        if (best && Math.abs(best.t - u.t) <= 60000) row = best;
+      }
       if (!row) { unplaced++; continue; }
-      (row.cells[u.src] = row.cells[u.src] || []).push({ name: u.name, kind: u.kind, off: u.t - row.t, t: u.t, dur: useDuration(pull, u), heal: u.heal || 0, pet: !!u.pet, n: u.n || 0 });
+      (row.cells[u.src] = row.cells[u.src] || []).push({ name: u.name, kind: u.kind, off: u.t - row.t, t: u.t, dur, heal: u.heal || 0, pet: !!u.pet, n: u.n || 0 });
     }
-    return { rows, unplaced };
+    return { rows, unplaced, all };
   }
   // ---- second by second (1秒ごと): what everyone pressed, what the enemies cast, what landed ----
   // One row per second of the pull. With the full action record (ACT host, FF Logs) every action is listed,
