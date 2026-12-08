@@ -763,7 +763,7 @@ body.view-mtab .stage, body.view-mtab .lanes { display: none !important; }
   let MIT_IDS = new Set();
   let ENEMY_MIT_IDS = new Set();
   // Japanese names by game ID (data/names.json), loaded only when a pull needs them
-  const L10N = { a: null, s: null, n: null, ne: null };
+  const L10N = { a: null, s: null, n: null, ne: null, p: null };   // p: player actions (from pactions.json)
   // area of player actions {id hex: [radius, centred on target]} (data/pfx.json), for showing area heals / buffs / mitigation
   let PFX = {}, PFX_NAMES = {};
   function configure(o) {
@@ -771,6 +771,7 @@ body.view-mtab .stage, body.view-mtab .lanes { display: none !important; }
     if (o.pfxNames) PFX_NAMES = o.pfxNames;
     if (o.mitIds) { MIT_IDS = new Set(o.mitIds.all); ENEMY_MIT_IDS = new Set(o.mitIds.boss); }
     if (o.names) Object.assign(L10N, o.names);
+    if (o.pactNames) L10N.p = o.pactNames;
   }
   // auto-attacks: the game's own name (攻撃 / attack) or an unnamed action detected as one; shown as AA
   const AUTO_RE = /^(攻撃|attack|AA)$/i;
@@ -789,7 +790,7 @@ body.view-mtab .stage, body.view-mtab .lanes { display: none !important; }
   }
   // rewrite action / status / enemy names to Japanese by game ID (idempotent)
   function localize(pull) {
-    const key = (L10N.a ? 'a' : '') + (L10N.n ? 'n' : '');
+    const key = (L10N.a ? 'a' : '') + (L10N.n ? 'n' : '') + (L10N.p ? 'p' : '');
     if (pull._loc === key) return pull;
     for (const e of Object.values(pull.enemies)) { if (e.name0 === undefined) e.name0 = e.name; e.name = npcJa({ nid: e.nid, name: e.name0 }); }
     if (pull.names) for (const [id, e] of Object.entries(pull.enemies)) if (pull.names[id] !== undefined) pull.names[id] = e.name;
@@ -828,7 +829,10 @@ body.view-mtab .stage, body.view-mtab .lanes { display: none !important; }
     }
     for (const e of pull.pfx || []) { if (e.name0 === undefined) e.name0 = e.name; e.name = /^unknown_|^[A-Za-z]/i.test(e.name0) && L10N.a && L10N.a[e.id] ? L10N.a[e.id] : e.name0; }
     // the party's own actions (FF Logs imports and logs in another language)
-    for (const a of pull.pacts || []) { if (a.name0 === undefined) a.name0 = a.name; a.name = isAuto(a.name0) ? a.name0 : actionJa(a.id, a.name0); }
+    for (const a of pull.pacts || []) {
+      if (a.name0 === undefined) a.name0 = a.name;
+      a.name = isAuto(a.name0) ? a.name0 : (isLatin(a.name0) || /^unknown_/i.test(a.name0)) && L10N.p && L10N.p[a.id] ? L10N.p[a.id] : actionJa(a.id, a.name0);
+    }
     for (const st of pull.status) { if (st.name0 === undefined) st.name0 = st.name; st.name = statusJa(st.sid, st.name0); }
     for (const d of pull.deaths) if (d.by && pull.enemies[d.by]) d.byName = pull.enemies[d.by].name;
     delete pull._mitIdx;
@@ -1727,7 +1731,10 @@ body.view-mtab .stage, body.view-mtab .lanes { display: none !important; }
     for (const a of (report.masterData && report.masterData.actors) || []) actors[a.id] = a;
     for (const a of (report.masterData && report.masterData.abilities) || []) abil[a.gameID] = a.name;
     const P = (id) => '10' + id, N = (id) => '40' + id;
-    const partyRaw = new Set(fight.friendlyPlayers || []);
+    // FF Logs lists a pseudo player for limit breaks ("Multiple Players", sub type LimitBreak): not a member
+    const isLB = (id) => !!actors[id] && /limit/i.test(String(actors[id].subType || '') + String(actors[id].type || ''));
+    const partyRaw = new Set((fight.friendlyPlayers || []).filter((id) => !isLB(id)));
+    const lbRaw = (fight.friendlyPlayers || []).find(isLB);
     const enemyRaw = new Set((fight.enemyNPCs || []).map((x) => x.id));
     const isEnemy = (id) => enemyRaw.has(id) || (actors[id] && (actors[id].type === 'NPC' || actors[id].type === 'Boss') && !actors[id].petOwner);
     const aid = (id) => (partyRaw.has(id) ? P(id) : N(id));
@@ -1745,7 +1752,8 @@ body.view-mtab .stage, body.view-mtab .lanes { display: none !important; }
       pacts: [],
     };
     // the party's actions (pets count for their owner) and the heals they did, for the mitigation / heal views
-    const ownerOf = (id) => (partyRaw.has(id) ? id : actors[id] && partyRaw.has(actors[id].petOwner) ? actors[id].petOwner : null);
+    const ownerOf = (id) => (partyRaw.has(id) || id === lbRaw ? id : actors[id] && partyRaw.has(actors[id].petOwner) ? actors[id].petOwner : null);
+    if (lbRaw !== undefined) { pull.lb = P(lbRaw); pull.names[pull.lb] = 'リミットブレイク'; pull.jobs[pull.lb] = 'LB'; }
     const lastAct = {};
     const d = new Date(report.startTime + fight.startTime);
     const z = (n) => String(n).padStart(2, '0');
@@ -2033,6 +2041,9 @@ body.view-mtab .stage, body.view-mtab .lanes { display: none !important; }
     'テンペラコート', 'マバリア', 'マントラ', 'リドルオブアース', '心眼', '天眼通', '空蝉の術', 'アルケインクレスト', 'セラフィズム',
     'ディヴァインベニゾン', 'エクザルテーション', 'ブラックナイト', 'オブレーション', 'ハート・オブ・コランダム', 'ハート・オブ・ストーン',
     'インターベンション', 'かばう', 'ブルワーク', 'アクアヴェール', 'タウロコレ', 'ペプシス', 'アポカタスタシス',
+    // limit breaks
+    'シールドウォール', 'エクストリームガード', 'ラストバスティオン', 'ランドウェイカー', 'ダークフォース', 'ガンメタルソウル', 'ヒーリングウィンド', '大地の息吹', '生命の鼓動',
+    'Shield Wall', 'Stronghold', 'Last Bastion', 'Land Waker', 'Dark Force', 'Gunmetal Soul', 'Healing Wind', 'Breath of the Earth', 'Pulse of Life',
     'Tempera Coat', 'Manaward', 'Mantra', 'Riddle of Earth', 'Third Eye', 'Tengentsu', 'Shade Shift', 'Arcane Crest', 'Seraphism',
     'Divine Benison', 'Exaltation', 'The Blackest Night', 'Oblation', 'Heart of Corundum', 'Heart of Stone', 'Aquaveil', 'Taurochole',
     // English client
@@ -2062,7 +2073,7 @@ body.view-mtab .stage, body.view-mtab .lanes { display: none !important; }
     if (!(pull.pacts && pull.pacts.length)) return pull.psup || [];
     const uses = [], byKey = new Map();
     for (const a of pull.pacts) {
-      if (!pull.party.includes(a.src) || isAuto(a.name) || SUP_SKIP.has(a.name)) continue;
+      if (!(pull.party.includes(a.src) || (pull.lb && a.src === pull.lb)) || isAuto(a.name) || SUP_SKIP.has(a.name)) continue;
       const key = a.seq ? a.src + '#' + a.seq : a.src + '@' + a.t + '|' + a.id;
       let u = byKey.get(key);
       if (!u) {
@@ -2802,7 +2813,11 @@ function ensureNames() {
 var KN_KEPT = new WeakSet();
 function analyzeAll() {
   setTimeout(updateViewTabs, 0);
-  for (const p of state.pulls) { WS.backfill(p); if (namesState === 'none' && WS.needsNames(p)) ensureNames(); WS.localize(p); }
+  for (const p of state.pulls) {
+    WS.backfill(p); if (namesState === 'none' && WS.needsNames(p)) ensureNames();
+    if (p.pacts && p.pacts.length && WS.needsNames(p)) setTimeout(ensurePact, 0);   // Japanese names of the party's actions
+    WS.localize(p);
+  }
   if (typeof S !== 'undefined' && S.hosting) for (const p of state.pulls) enqueueShare(p);
   if (typeof P !== 'undefined' && P.host) for (const p of state.pulls) if (!p._sent && P.conns.length) broadcastPull(p);
   if (typeof updateRoomBar === 'function' && typeof S !== 'undefined' && S.room) updateRoomBar();
@@ -4113,7 +4128,13 @@ function ensurePact() {
   if (pactState !== 'none') return;
   pactState = 'loading';
   fetch('pactions.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status))))
-    .then((t) => { PACT = t; PACT_RECAST = null; pactState = 'ready'; rotKey = ''; advKey = ''; renderRot(); renderAdv(); draw(); })
+    .then((t) => {
+      PACT = t; PACT_RECAST = null; pactState = 'ready';
+      // Japanese names of the party's own actions (FF Logs imports, logs in another language)
+      WS.configure({ pactNames: Object.fromEntries(Object.entries(t).map(([k, v]) => [k, v[0]])) });
+      for (const p of state.pulls) WS.localize(p);
+      rotKey = ''; advKey = ''; supKey = ''; mtKey = ''; renderRot(); renderAdv(); renderSup(); renderMtab(); draw();
+    })
     .catch(() => { pactState = 'failed'; rotKey = ''; advKey = ''; renderRot(); renderAdv(); });
 }
 // the full rotation (and the advice built on it) comes from ACT logs only; FF Logs imports feed the mitigation views
@@ -4154,7 +4175,7 @@ function setView(v) {
   if (!viewOk(v)) v = 'cause';
   try { localStorage.setItem('wipescope.view', v); } catch (e) { /* ignore */ }
   applyViewClass(v);
-  if (v === 'rot' || v === 'adv') ensurePact();
+  if (v === 'rot' || v === 'adv' || v === 'mtab' || v === 'sup') ensurePact();
   if (v === 'board') boardShow();
   rotKey = ''; supKey = ''; advKey = ''; mtKey = ''; resize(); renderRot(); renderSup(); renderAdv(); renderMtab();
   if (v === 'adv') advSeek();
@@ -4213,7 +4234,7 @@ const supCache = new WeakMap();
 // the list depends on the action names (localized once names.json is in), so it is rebuilt when they change
 function supOf(p) {
   if (!p) return [];
-  const c = supCache.get(p), stamp = namesState + '|' + ((p.pacts && p.pacts.length) || 0);
+  const c = supCache.get(p), stamp = namesState + '|' + pactState + '|' + ((p.pacts && p.pacts.length) || 0);
   if (c && c.stamp === stamp) return c.list;
   const list = WS.supportUses(p);
   supCache.set(p, { stamp, list });
@@ -4463,7 +4484,9 @@ const MT_KIND = { raid: '全体', tb: 'タンク強攻撃', cast: '' };
 function mtColumns(p) {
   const pos = positionsOf(p);
   const order = (id) => { const i = POS_LIST.indexOf(pos[id]); return i < 0 ? 99 : i; };
-  return p.party.slice().sort((a, b) => order(a) - order(b) || byRole(p).indexOf(a) - byRole(p).indexOf(b)).map((id) => ({ id, lab: pos[id] || '' }));
+  const cols = p.party.slice().sort((a, b) => order(a) - order(b) || byRole(p).indexOf(a) - byRole(p).indexOf(b)).map((id) => ({ id, lab: pos[id] || '' }));
+  if (p.lb) cols.push({ id: p.lb, lab: 'LB', lb: true });
+  return cols;
 }
 function mtData(p) {
   const a = state.analyses[state.pulls.indexOf(p)];
@@ -4475,14 +4498,17 @@ function renderMtab() {
   if (state.view !== 'mtab') return;
   const p = state.pulls[state.sel];
   if (!p) return;
-  const key = [state.sel, state.anon, namesState, posVersion, Object.keys(DB.shapes).length, $('#mtCasts').checked, $('#mtAtk').checked, $('#mtHeal').checked].join('|');
+  const key = [state.sel, state.anon, namesState, pactState, posVersion, Object.keys(DB.shapes).length, $('#mtCasts').checked, $('#mtAtk').checked, $('#mtHeal').checked].join('|');
   if (key === mtKey) return;
   mtKey = key;
   const data = mtData(p);
   const cols = mtColumns(p), heal = $('#mtHeal').checked;
   $('#mtTitle').textContent = `#${p.index} ${p.zone || ''}`;
   if (!data || !data.rows.length) { $('#mtWrap').innerHTML = '<div class="note" style="padding:16px">全体攻撃・タンク強攻撃が見つかりませんでした。</div>'; $('#mtNote').textContent = ''; return; }
+  // the LB column only when a limit break shows up in the table
+  if (cols.length && cols[cols.length - 1].lb && !data.rows.some((r) => r.cells[p.lb])) cols.pop();
   const head = `<tr><th class="t">時刻</th><th class="nm">ギミック</th><th>判定</th>${cols.map((c) => {
+    if (c.lb) return '<th class="mc"><span class="mclab">LB</span><span class="mcname">リミットブレイク</span></th>';
     const j = p.jobs[c.id] || '?';
     return `<th class="mc"><span class="mclab">${esc(c.lab || '—')}</span><i class="jchip" style="background:${COLORS[roleOf(j)]}">${esc(jobKana(j))}</i><span class="mcname">${esc(state.anon ? jobName(p, c.id) : (p.names[c.id] || '').split(' ')[0])}</span></th>`;
   }).join('')}</tr>`;
@@ -4505,7 +4531,8 @@ $('#mtCopy').onclick = async () => {
   const p = state.pulls[state.sel], data = p && mtData(p);
   if (!data) return;
   const cols = mtColumns(p), heal = $('#mtHeal').checked;
-  const lines = [['時刻', 'ギミック', '種類', '判定', ...cols.map((c) => `${c.lab ? c.lab + ' ' : ''}${jobName(p, c.id)}`)].join('\t')];
+  if (cols.length && cols[cols.length - 1].lb && !data.rows.some((r) => r.cells[p.lb])) cols.pop();
+  const lines = [['時刻', 'ギミック', '種類', '判定', ...cols.map((c) => (c.lb ? 'LB リミットブレイク' : `${c.lab ? c.lab + ' ' : ''}${jobName(p, c.id)}`))].join('\t')];
   for (const r of data.rows) {
     lines.push([fmt(r.t).replace(/\.\d$/, ''), r.name, MT_KIND[r.kind] + (DT_TXT[r.dt] ? '・' + DT_TXT[r.dt] : ''), r.verdict ? MR_TXT[r.verdict] : '',
       ...cols.map((c) => (r.cells[c.id] || []).filter((x) => heal || x.kind !== 'heal').map((x) => `${x.name}(${mtOff(x.off)})`).join(' / '))].join('\t'));

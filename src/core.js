@@ -53,7 +53,7 @@
   let MIT_IDS = new Set();
   let ENEMY_MIT_IDS = new Set();
   // Japanese names by game ID (data/names.json), loaded only when a pull needs them
-  const L10N = { a: null, s: null, n: null, ne: null };
+  const L10N = { a: null, s: null, n: null, ne: null, p: null };   // p: player actions (from pactions.json)
   // area of player actions {id hex: [radius, centred on target]} (data/pfx.json), for showing area heals / buffs / mitigation
   let PFX = {}, PFX_NAMES = {};
   function configure(o) {
@@ -61,6 +61,7 @@
     if (o.pfxNames) PFX_NAMES = o.pfxNames;
     if (o.mitIds) { MIT_IDS = new Set(o.mitIds.all); ENEMY_MIT_IDS = new Set(o.mitIds.boss); }
     if (o.names) Object.assign(L10N, o.names);
+    if (o.pactNames) L10N.p = o.pactNames;
   }
   // auto-attacks: the game's own name (攻撃 / attack) or an unnamed action detected as one; shown as AA
   const AUTO_RE = /^(攻撃|attack|AA)$/i;
@@ -79,7 +80,7 @@
   }
   // rewrite action / status / enemy names to Japanese by game ID (idempotent)
   function localize(pull) {
-    const key = (L10N.a ? 'a' : '') + (L10N.n ? 'n' : '');
+    const key = (L10N.a ? 'a' : '') + (L10N.n ? 'n' : '') + (L10N.p ? 'p' : '');
     if (pull._loc === key) return pull;
     for (const e of Object.values(pull.enemies)) { if (e.name0 === undefined) e.name0 = e.name; e.name = npcJa({ nid: e.nid, name: e.name0 }); }
     if (pull.names) for (const [id, e] of Object.entries(pull.enemies)) if (pull.names[id] !== undefined) pull.names[id] = e.name;
@@ -118,7 +119,10 @@
     }
     for (const e of pull.pfx || []) { if (e.name0 === undefined) e.name0 = e.name; e.name = /^unknown_|^[A-Za-z]/i.test(e.name0) && L10N.a && L10N.a[e.id] ? L10N.a[e.id] : e.name0; }
     // the party's own actions (FF Logs imports and logs in another language)
-    for (const a of pull.pacts || []) { if (a.name0 === undefined) a.name0 = a.name; a.name = isAuto(a.name0) ? a.name0 : actionJa(a.id, a.name0); }
+    for (const a of pull.pacts || []) {
+      if (a.name0 === undefined) a.name0 = a.name;
+      a.name = isAuto(a.name0) ? a.name0 : (isLatin(a.name0) || /^unknown_/i.test(a.name0)) && L10N.p && L10N.p[a.id] ? L10N.p[a.id] : actionJa(a.id, a.name0);
+    }
     for (const st of pull.status) { if (st.name0 === undefined) st.name0 = st.name; st.name = statusJa(st.sid, st.name0); }
     for (const d of pull.deaths) if (d.by && pull.enemies[d.by]) d.byName = pull.enemies[d.by].name;
     delete pull._mitIdx;
@@ -1017,7 +1021,10 @@
     for (const a of (report.masterData && report.masterData.actors) || []) actors[a.id] = a;
     for (const a of (report.masterData && report.masterData.abilities) || []) abil[a.gameID] = a.name;
     const P = (id) => '10' + id, N = (id) => '40' + id;
-    const partyRaw = new Set(fight.friendlyPlayers || []);
+    // FF Logs lists a pseudo player for limit breaks ("Multiple Players", sub type LimitBreak): not a member
+    const isLB = (id) => !!actors[id] && /limit/i.test(String(actors[id].subType || '') + String(actors[id].type || ''));
+    const partyRaw = new Set((fight.friendlyPlayers || []).filter((id) => !isLB(id)));
+    const lbRaw = (fight.friendlyPlayers || []).find(isLB);
     const enemyRaw = new Set((fight.enemyNPCs || []).map((x) => x.id));
     const isEnemy = (id) => enemyRaw.has(id) || (actors[id] && (actors[id].type === 'NPC' || actors[id].type === 'Boss') && !actors[id].petOwner);
     const aid = (id) => (partyRaw.has(id) ? P(id) : N(id));
@@ -1035,7 +1042,8 @@
       pacts: [],
     };
     // the party's actions (pets count for their owner) and the heals they did, for the mitigation / heal views
-    const ownerOf = (id) => (partyRaw.has(id) ? id : actors[id] && partyRaw.has(actors[id].petOwner) ? actors[id].petOwner : null);
+    const ownerOf = (id) => (partyRaw.has(id) || id === lbRaw ? id : actors[id] && partyRaw.has(actors[id].petOwner) ? actors[id].petOwner : null);
+    if (lbRaw !== undefined) { pull.lb = P(lbRaw); pull.names[pull.lb] = 'リミットブレイク'; pull.jobs[pull.lb] = 'LB'; }
     const lastAct = {};
     const d = new Date(report.startTime + fight.startTime);
     const z = (n) => String(n).padStart(2, '0');
@@ -1323,6 +1331,9 @@
     'テンペラコート', 'マバリア', 'マントラ', 'リドルオブアース', '心眼', '天眼通', '空蝉の術', 'アルケインクレスト', 'セラフィズム',
     'ディヴァインベニゾン', 'エクザルテーション', 'ブラックナイト', 'オブレーション', 'ハート・オブ・コランダム', 'ハート・オブ・ストーン',
     'インターベンション', 'かばう', 'ブルワーク', 'アクアヴェール', 'タウロコレ', 'ペプシス', 'アポカタスタシス',
+    // limit breaks
+    'シールドウォール', 'エクストリームガード', 'ラストバスティオン', 'ランドウェイカー', 'ダークフォース', 'ガンメタルソウル', 'ヒーリングウィンド', '大地の息吹', '生命の鼓動',
+    'Shield Wall', 'Stronghold', 'Last Bastion', 'Land Waker', 'Dark Force', 'Gunmetal Soul', 'Healing Wind', 'Breath of the Earth', 'Pulse of Life',
     'Tempera Coat', 'Manaward', 'Mantra', 'Riddle of Earth', 'Third Eye', 'Tengentsu', 'Shade Shift', 'Arcane Crest', 'Seraphism',
     'Divine Benison', 'Exaltation', 'The Blackest Night', 'Oblation', 'Heart of Corundum', 'Heart of Stone', 'Aquaveil', 'Taurochole',
     // English client
@@ -1352,7 +1363,7 @@
     if (!(pull.pacts && pull.pacts.length)) return pull.psup || [];
     const uses = [], byKey = new Map();
     for (const a of pull.pacts) {
-      if (!pull.party.includes(a.src) || isAuto(a.name) || SUP_SKIP.has(a.name)) continue;
+      if (!(pull.party.includes(a.src) || (pull.lb && a.src === pull.lb)) || isAuto(a.name) || SUP_SKIP.has(a.name)) continue;
       const key = a.seq ? a.src + '#' + a.seq : a.src + '@' + a.t + '|' + a.id;
       let u = byKey.get(key);
       if (!u) {
