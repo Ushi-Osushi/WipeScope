@@ -3473,7 +3473,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 }
 
 // ---------- sharing (rooms) ----------
-const API_BASE = (() => { try { return localStorage.getItem('wipescope.api') || ""; } catch (e) { return ""; } })();
+const API_BASE = (() => { try { return localStorage.getItem('wipescope.api') || "https://wipescope-api.k-0921-i-0521-t.workers.dev"; } catch (e) { return "https://wipescope-api.k-0921-i-0521-t.workers.dev"; } })();
 const S = { room: null, key: null, title: '', anon: false, hosting: false, queue: [], uploading: false, viewer: false, known: new Set(), pollTimer: null, uploaded: 0 };
 const lsGet = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* ignore */ } };

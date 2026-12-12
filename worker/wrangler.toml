@@ -11,8 +11,8 @@ RETENTION_DAYS = "30"
 [[d1_databases]]
 binding = "DB"
 database_name = "wipescope"
-# Replace with the id printed by: npx wrangler d1 create wipescope
-database_id = "00000000-0000-0000-0000-000000000000"
+# D1 database "wipescope" (created 2026-12-12)
+database_id = "bf38d804-99a4-446d-886c-63b4297c4614"
 
 [triggers]
 crons = ["17 19 * * *"]
