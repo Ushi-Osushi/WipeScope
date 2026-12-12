@@ -267,3 +267,6 @@ python3 -m http.server 8765 -d docs                       # http://localhost:876
 - FF Logs のデータ: [FF Logs](https://www.fflogs.com) API v2（各利用者が自分の API クライアントで取得）
 - フォント: Cinzel / Noto Sans JP / Noto Serif JP（SIL Open Font License, Google Fonts）
 - FINAL FANTASY XIV © SQUARE ENIX CO., LTD. All Rights Reserved. 本ツールはスクウェア・エニックスとは関係のない非公式ツールです。公式の画像・アイコン・ロゴは使用していません。
+
+## ライセンス
+[MIT License](LICENSE)。ボード（`board/`）を含め、Ushi と osakitenta の共同著作です。ただし FINAL FANTASY XIV のゲームデータや名称の権利はスクウェア・エニックスにあり、このライセンスの対象外です。
