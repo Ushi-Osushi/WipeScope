@@ -1321,7 +1321,7 @@
     'テンパランス', 'アクアヴェール', 'ディヴァインベニゾン', 'ディヴァインカレス', 'リタージー・オブ・ベル', 'アサイラム', 'プレナリーインダルジェンス',
     'リジェネ', 'メディカラ', '野戦治療の陣', '展開戦術', '疾風怒濤の計', '生命回生法', '秘策', '光の囁き', 'フェイイルミネーション',
     'セラフィックイルミネーション', 'セラフィックヴェール', 'エーテルパクト', 'サモン・セラフィム', 'ニュートラルセクト', '星天交差', '天星交差',
-    'アーサリースター', 'マクロコスモス', '運命の輪', 'ホロスコープ', 'アスペクト・ベネフィク', '太陽神のサンサイン', 'シナストリー',
+    'アーサリースター', 'マクロコスモス', 'ミクロコスモス', '運命の輪', 'ホロスコープ', 'アスペクト・ベネフィク', '太陽神のサンサイン', 'シナストリー',
     'ケーラコレ', 'ホーリズム', 'パンハイマ', 'ハイマ', 'タウロコレ', 'クラーシス', 'ソーテリア', 'フィジス', 'フィジスII', 'ゾーエ',
     'エウクラシア・プログノシス', 'エウクラシア・プログノシスII', 'エウクラシア・ディアグノシス', 'フィロソフィア', 'リゾーマタ', 'カルディア',
     // DPS
@@ -1344,7 +1344,7 @@
     'Heart of Light', 'Aurora', 'Temperance', 'Aquaveil', 'Divine Benison', 'Divine Caress', 'Liturgy of the Bell', 'Asylum',
     'Plenary Indulgence', 'Regen', 'Sacred Soil', 'Deployment Tactics', 'Expedient', 'Protraction', 'Recitation', 'Whispering Dawn',
     'Fey Illumination', 'Seraphic Illumination', 'Seraphic Veil', 'Fey Union', 'Summon Seraph', 'Neutral Sect', 'Exaltation',
-    'Celestial Intersection', 'Earthly Star', 'Macrocosmos', 'Collective Unconscious', 'Horoscope', 'Aspected Benefic', 'Sun Sign',
+    'Celestial Intersection', 'Earthly Star', 'Macrocosmos', 'Microcosmos', 'Collective Unconscious', 'Horoscope', 'Aspected Benefic', 'Sun Sign',
     'Synastry', 'Kerachole', 'Holos', 'Panhaima', 'Haima', 'Taurochole', 'Krasis', 'Soteria', 'Physis', 'Physis II', 'Zoe',
     'Eukrasian Prognosis', 'Eukrasian Prognosis II', 'Eukrasian Diagnosis', 'Philosophia', 'Rhizomata', 'Kardia',
     'Feint', 'Addle', 'Dismantle', 'Troubadour', 'Shield Samba', 'Tactician', 'Magick Barrier', 'Tempera Coat', 'Tempera Grassa',
@@ -1647,6 +1647,11 @@
     const pick = (f) => near.filter(f).reduce((m, x) => Math.max(m, x.dur), 0);
     const al = DUR_ALIAS[u.name];
     const d = pick((x) => x.name === u.name) || pick((x) => x.name.startsWith(u.name)) || (al ? pick((x) => x.name === al) : 0) || DUR_FIXED[u.name] || 0;
+    // Macrocosmos ends when its user sets it off early (Microcosmos)
+    if (u.name === 'マクロコスモス' || u.name === 'Macrocosmos') {
+      const fin = (pull.pacts || []).find((a) => a.src === u.src && (a.name === 'ミクロコスモス' || a.name === 'Microcosmos') && a.t > u.t && a.t < u.t + d * 1000);
+      if (fin) return fin.t - u.t;
+    }
     return Math.round(d * 1000);
   }
   function mitTable(pull, an, db, opts) {
