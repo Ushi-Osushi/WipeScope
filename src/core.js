@@ -1954,13 +1954,14 @@
     // kept in this browser and the shared knowledge — matched by position label (MT…D4), so records from other
     // parties count too. Random mechanics: only records whose layout of enemy AoEs, casts and adds matches
     // (turned by the arena's 45° rotations / mirror image), and where the player had the same head markers.
-    if (death.blow && death.blow.id && o.samples) {
-      const lab = (o.labels || {})[death.id];
+    // the same for one person (pid): where they usually stand at this mechanic, and the model record of their usual movement
+    const usualFor = (pid) => {
+      const lab = (o.labels || {})[pid];
       const k = nthTimes(an, death.blow.id).findIndex((x) => Math.abs(x - T) < 1500);
-      const here = sampleAt(pull.pos[death.id], T);
+      const here = sampleAt(pull.pos[pid], T);
       const c = arenaCenter(an);
       const A = layoutAt(pull, an, T, o.shapes);
-      const myMarks = marksOf(pull, death.id, T);
+      const myMarks = marksOf(pull, pid, T);
       const mine = pullKey(pull);
       const pts = [];
       let skippedLayout = 0, skippedMarks = 0, informative = false;
@@ -1979,8 +1980,8 @@
         pts.push({ x, y, src: smp.src, day: smp.day, t: T, g: m.g, cost: m.cost, tr: me[4] });
       }
       const layout = { skippedLayout, skippedMarks, informative, turned: pts.filter((q) => q.g.k || q.g.m).length, label: lab || null };
-      if (!lab || !here || k < 0) res.position = { status: 'nodata', n: 0, layout };
-      else if (pts.length < 2) res.position = { status: 'nodata', n: pts.length, cur: { x: here[1], y: here[2] }, layout };
+      if (!lab || !here || k < 0) return { status: 'nodata', n: 0, layout };
+      else if (pts.length < 2) return { status: 'nodata', n: pts.length, cur: { x: here[1], y: here[2] }, layout };
       else {
         // group the usual spots (a mechanic can send the same player to one of a few places)
         const R = 5, cl = [];
@@ -2005,10 +2006,16 @@
             break;
           }
         }
-        res.position = { status, n: pts.length, cur: { x: here[1], y: here[2] }, pts, model, center: c, layout, unsafe: unsafe && !model,
+        return { status, n: pts.length, cur: { x: here[1], y: here[2] }, pts, model, center: c, layout, unsafe: unsafe && !model,
           spots: spots.map((z) => ({ x: z.x, y: z.y, n: z.pts.length })), dist: near ? near.d : null,
           usual: near ? { x: near.c.x, y: near.c.y } : null };
       }
+    };
+    if (death.blow && death.blow.id && o.samples) {
+      res.position = usualFor(death.id);
+      // everyone else at the same moment (the ghost for the whole party): only those with a model to replay
+      if (o.party) res.party = pull.party.filter((id) => id !== death.id && pull.pos[id]).map((id) => ({ id, pos: usualFor(id) }))
+        .filter((x) => x.pos && x.pos.model);
     }
     return res;
   }

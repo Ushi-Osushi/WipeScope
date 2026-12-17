@@ -2015,10 +2015,14 @@ function mtColumns(p) {
   if (p.lb) cols.push({ id: p.lb, lab: 'LB', lb: true });
   return cols;
 }
+// a person's role colour (LB: the warning colour), for the lanes of every view of the table
+const mtRoleC = (p, c) => (c.lb ? 'var(--warn)' : COLORS[roleOf(p.jobs[c.id])]);
+// one use as a chip like the ギミックごと view: the first two letters in a square (軽減) / circle (回復) / dashed (敵へのデバフ)
+const mtChipI = (name, kind, rc, extra, tip, cls) => `<span class="mtc k-${kind}${cls ? ' ' + cls : ''}" style="--rc:${rc}" title="${esc(tip)}"><i>${esc(MT_ABBR(name))}</i><span>${esc(name)}${extra || ''}</span></span>`;
 const mtHead = (p, c) => {
-  if (c.lb) return '<th class="mc"><span class="mclab">LB</span><span class="mcname">リミットブレイク</span></th>';
+  if (c.lb) return `<th class="mc lane" style="--rc:${mtRoleC(p, c)}"><span class="mclab">LB</span><span class="mcname">リミットブレイク</span></th>`;
   const j = p.jobs[c.id] || '?';
-  return `<th class="mc"><span class="mclab">${esc(c.lab || '—')}</span><i class="jchip" style="background:${COLORS[roleOf(j)]}">${esc(jobKana(j))}</i><span class="mcname">${esc(state.anon ? jobName(p, c.id) : (p.names[c.id] || '').split(' ')[0])}</span></th>`;
+  return `<th class="mc lane" style="--rc:${mtRoleC(p, c)}"><span class="mclab">${esc(c.lab || '—')}</span><i class="jchip" style="background:${COLORS[roleOf(j)]}">${esc(jobKana(j))}</i><span class="mcname">${esc(state.anon ? jobName(p, c.id) : (p.names[c.id] || '').split(' ')[0])}</span></th>`;
 };
 const mtTableOf = (p) => {
   const a = state.analyses[state.pulls.indexOf(p)];
@@ -2225,6 +2229,28 @@ function renderMtSec(p) {
   renderMtPeople(cols.map((c) => mtChip(p, c)));
   cols = cols.filter((c) => !mtHide.has(mtColKey(c)));
   let hidden = 0;
+  // how long each mitigation / heal lasted (as in ギミックごと): a bar down the person's lane; overlapping ones side by side
+  const full = mtTableOf(p), BAR = 7;
+  const bars = {};
+  for (const c of cols) {
+    const slots = [], list = [];
+    for (const u of ((full && full.all) || []).filter((x) => x.id === c.id && x.dur > 1000 && (heal || x.kind !== 'heal')).sort((x, y) => x.t - y.t)) {
+      let k = slots.findIndex((end) => end <= u.t);
+      if (k < 0) { k = slots.length; slots.push(0); }
+      slots[k] = u.t + u.dur;
+      list.push({ u, k });
+    }
+    bars[c.id] = { list, n: slots.length };
+  }
+  const barsAt = (c, s) => {
+    const b = bars[c.id];
+    if (!b || !b.n) return '';
+    const lo = s * 1000, hi = lo + 1000;
+    return b.list.filter(({ u }) => u.t < hi && u.t + u.dur > lo).map(({ u, k }) => {
+      const top = u.t >= lo ? '50%' : '0', bottom = u.t + u.dur < hi ? '50%' : '0';
+      return `<i class="mtbar" style="left:${4 + k * BAR}px;top:${top};bottom:${bottom}" title="${esc(u.name)}（${mtSec(u.t)}〜${mtSec(u.t + u.dur)}）"></i>`;
+    }).join('');
+  };
   const head = `<tr><th class="t">時刻</th><th class="nm">敵（詠唱・着弾）</th>${cols.map((c) => mtHead(p, c)).join('')}</tr>`;
   const kindOk = (k) => shown.has(k === 'raid' || k === 'tb' || k === 'aa' ? k : 'hit');
   const body = T.rows.map((r) => {
@@ -2240,7 +2266,13 @@ function renderMtSec(p) {
       const taken = dmgOn ? (r.taken[c.id] || []).filter((x) => kindOk(x.kind)).map((x) => mtTaken(x, x.name)).join('') : '';
       const ko = r.died.includes(c.id) ? '<span class="mtko">戦闘不能</span>' : '';
       if (items.length || taken || ko) any = true;
-      return `<td>${ko}${taken}${items.map((x) => `<span class="mti k-${x.sup || x.kind}${x.pet ? ' pet' : ''}" title="${esc(x.name)}（${[x.kind === 'gcd' ? 'GCD' : x.kind === 'ogcd' ? 'アビリティ' : '', MT_SUP[x.sup] || '', x.cast ? `詠唱 ${(x.cast / 1000).toFixed(1)}秒` : '', x.dmg ? `与ダメージ ${fmtN(x.dmg)}` : '', x.heal ? `回復 ${fmtN(x.heal)}` : '', x.pet ? 'ペット' : ''].filter(Boolean).join('・')}）">${esc(x.name)}${dmgOn && x.dmg ? `<small>${fmtN(x.dmg)}</small>` : ''}${x.heal ? `<small class="hl">+${fmtN(x.heal)}</small>` : ''}</span>`).join('')}</td>`;
+      const rc = mtRoleC(p, c), bw = bars[c.id] && bars[c.id].n ? 6 + bars[c.id].n * BAR : 0;
+      const tipOf = (x) => `${x.name}（${[x.kind === 'gcd' ? 'GCD' : x.kind === 'ogcd' ? 'アビリティ' : '', MT_SUP[x.sup] || '', x.cast ? `詠唱 ${(x.cast / 1000).toFixed(1)}秒` : '', x.dmg ? `与ダメージ ${fmtN(x.dmg)}` : '', x.heal ? `回復 ${fmtN(x.heal)}` : '', x.pet ? 'ペット' : ''].filter(Boolean).join('・')}）`;
+      const nums = (x) => `${dmgOn && x.dmg ? `<small>${fmtN(x.dmg)}</small>` : ''}${x.heal ? `<small class="hl">+${fmtN(x.heal)}</small>` : ''}`;
+      // mitigation / heals / debuffs on the enemy as chips (as in ギミックごと); the rest of the rotation as before
+      return `<td class="ln" style="--rc:${rc}${bw ? `;padding-left:${bw}px` : ''}">${barsAt(c, r.s)}${ko}${taken}${items.map((x) => (x.sup && !x.selfAtk
+        ? mtChipI(x.name, x.sup, rc, nums(x), tipOf(x), x.pet ? 'pet' : '')
+        : `<span class="mti k-${x.sup || x.kind}${x.pet ? ' pet' : ''}" title="${esc(tipOf(x))}">${esc(x.name)}${nums(x)}</span>`)).join('')}</td>`;
     }).join('');
     // ギミックのない秒: no enemy cast or attack (auto-attacks do not count), no debuff put on or going off
     if (idle && !r.enemy.some((e) => e.kind !== 'aa' && evOk(e))) { hidden++; return ''; }
@@ -2248,7 +2280,7 @@ function renderMtSec(p) {
   }).join('');
   $('#mtWrap').innerHTML = `<table class="mtable sec"><thead>${head}</thead><tbody>${body}</tbody></table>`;
   mtSecRows = [...$('#mtWrap').querySelectorAll('.mts')];
-  $('#mtNote').innerHTML = `1秒ごとに、敵の詠唱（▶。同じ技が同時に複数なら×数）と着弾、敵が付けたデバフ（◆）とその発動（◇）、各メンバーが使った技を並べています。${T.full ? '■ GCD・□ アビリティ（詠唱のある魔法は詠唱を始めた秒）・■ 軽減・● 回復・▼ 敵へのデバフ。' : '共有で受け取ったトライでは、軽減・回復・敵へのデバフだけが記録されています（スキル回しはホストだけが見られます）。'}${dmgOn ? '技の横の数字は与ダメージ、緑は回復量、赤はその人が受けたダメージと受けた後の残りHPです。' : ''}${idle ? `ギミックのない ${hidden} 秒を隠しています。` : ''}再生中は今の秒に色が付きます。行をクリックすると、その秒から「軽減・ヒール」タブで再生できます。${p._source === 'fflogs' ? '<br>FF Logs のデータはこのブラウザの中だけで使い、共有やナレッジには入れません。' : ''}`;
+  $('#mtNote').innerHTML = `1秒ごとに、敵の詠唱（▶。同じ技が同時に複数なら×数）と着弾、敵が付けたデバフ（◆）とその発動（◇）、各メンバーが使った技を並べています。${T.full ? '■ GCD・□ アビリティ（詠唱のある魔法は詠唱を始めた秒）。軽減（四角）・回復（丸）・敵へのデバフ（点線）は「ギミックごと」と同じ印で、効果が続いた間を縦の棒で示しています。' : '共有で受け取ったトライでは、軽減・回復・敵へのデバフだけが記録されています（スキル回しはホストだけが見られます）。軽減（四角）・回復（丸）・敵へのデバフ（点線）は「ギミックごと」と同じ印で、効果が続いた間を縦の棒で示しています。'}${dmgOn ? '技の横の数字は与ダメージ、緑は回復量、赤はその人が受けたダメージと受けた後の残りHPです。' : ''}${idle ? `ギミックのない ${hidden} 秒を隠しています。` : ''}再生中は今の秒に色が付きます。行をクリックすると、その秒から「軽減・ヒール」タブで再生できます。${p._source === 'fflogs' ? '<br>FF Logs のデータはこのブラウザの中だけで使い、共有やナレッジには入れません。' : ''}`;
   $('#mtWrap').querySelectorAll('.mtr').forEach((tr) => (tr.onclick = () => { setView('sup'); unfollow(); seek(+tr.dataset.t); }));
 }
 
@@ -2296,9 +2328,9 @@ function renderMtSum(p, sess) {
     : { k: c.k, lab: positionsOf(c.q)[c.id] || '—', job: c.q.jobs[c.id], name: state.anon ? jobName(c.q, c.id) : (c.q.names[c.id] || '').split(' ')[0] })));
   const used = present.filter((c) => !mtHide.has(c.k));
   const head = `<tr><th class="t">時刻</th><th class="nm">ギミック</th><th>判定</th>${dmgOn ? '<th class="dm">ダメージ</th>' : ''}${used.map((c) => {
-    if (c.k === 'LB') return '<th class="mc"><span class="mclab">LB</span><span class="mcname">リミットブレイク</span></th>';
+    if (c.k === 'LB') return '<th class="mc lane" style="--rc:var(--warn)"><span class="mclab">LB</span><span class="mcname">リミットブレイク</span></th>';
     const js = [...c.jobs].filter(Boolean), lab = positionsOf(c.q)[c.id] || '—';
-    return `<th class="mc"><span class="mclab">${esc(lab)}</span>${js.map((j) => `<i class="jchip" style="background:${COLORS[roleOf(j)]}">${esc(jobKana(j))}</i>`).join('')}<span class="mcname">${esc(state.anon ? jobName(c.q, c.id) : (c.q.names[c.id] || '').split(' ')[0])}</span></th>`;
+    return `<th class="mc lane" style="--rc:${mtRoleC(c.q, c)}"><span class="mclab">${esc(lab)}</span>${js.map((j) => `<i class="jchip" style="background:${COLORS[roleOf(j)]}">${esc(jobKana(j))}</i>`).join('')}<span class="mcname">${esc(state.anon ? jobName(c.q, c.id) : (c.q.names[c.id] || '').split(' ')[0])}</span></th>`;
   }).join('')}</tr>`;
   const VORD = ['short', 'tight', 'ok', 'over', 'invuln'];
   const body = list.map((e) => {
@@ -2311,14 +2343,15 @@ function renderMtSum(p, sess) {
       const tk = dmgOn && e.taken[c.k];
       const taken = tk ? `<span class="mtd${tk.ko ? ' dead' : ''}" title="受けたダメージの中央値${tk.ko ? `・戦闘不能 ${tk.ko}回` : ''}">−${fmtN(med(tk.d))}<small>${tk.ko ? `戦闘不能 ${tk.ko}回` : '残' + Math.round(med(tk.after) * 100) + '%'}</small></span>` : '';
       const items = Object.values(e.cells[c.k] || {}).sort((x, y) => y.pulls.size - x.pulls.size || med(x.offs) - med(y.offs));
-      return `<td>${taken}${items.map((u) => `<span class="mti k-${u.kind}${u.pulls.size < N ? ' some' : ''}" title="${esc(u.name)}：${N}回中${u.pulls.size}回（攻撃から ${mtOff(med(u.offs))}秒）">${esc(u.name)}<small>${u.pulls.size}/${N}・${mtOff(med(u.offs))}</small></span>`).join('')}</td>`;
+      const rc = c.k === 'LB' ? 'var(--warn)' : mtRoleC(c.q, c);
+      return `<td class="ln" style="--rc:${rc}">${taken}${items.map((u) => mtChipI(u.name, u.kind, rc, `<small>${u.pulls.size}/${N}・${mtOff(med(u.offs))}</small>`, `${u.name}：${N}回中${u.pulls.size}回（攻撃から ${mtOff(med(u.offs))}秒）`, u.pulls.size < N ? 'some' : '')).join('')}</td>`;
     }).join('');
     const last = e.pulls[e.pulls.length - 1];
     return `<tr class="mtr k-${kind.startsWith('全体') ? 'raid' : kind.startsWith('タンク') ? 'tb' : kind.startsWith('詠唱') ? 'cast' : 'hit'}" data-p="${state.pulls.indexOf(last.q)}" data-t="${last.t}"><td class="t">${mtSec(e.t)}</td>
       <td class="nm">${esc(e.name)}${e.nth > 1 ? `<span class="nth">${e.nth}回目</span>` : ''}<small>${esc(kind)}・到達 ${N}/${sess.length}</small></td><td>${verdict}</td>${dm}${cells}</tr>`;
   }).join('');
   $('#mtWrap').innerHTML = `<table class="mtable sum"><thead>${head}</thead><tbody>${body}</tbody></table>`;
-  $('#mtNote').innerHTML = `読み込んでいる ${sess.length} トライ（${esc(p.zone || '')}）を、ギミック名と何回目かでそろえて並べています（AA は除いています）。各マスの「3/5」は、そのギミックに到達した 5 トライのうち 3 トライでその軽減・回復を使ったという意味で、全トライで使ったものは濃く、一部だけのものは薄く表示します。秒数は攻撃からの秒数の中央値、時刻は到達したトライの中央値です。${dmgOn ? '赤い数字はその人が受けたダメージの中央値です。' : ''}列は人ごとで、見出しのポジションは選んでいるトライのものです。行をクリックすると、そのギミックに最後に到達したトライの「軽減・ヒール」タブを開きます。`;
+  $('#mtNote').innerHTML = `読み込んでいる ${sess.length} トライ（${esc(p.zone || '')}）を、ギミック名と何回目かでそろえて並べています（AA は除いています）。各マスの「3/5」は、そのギミックに到達した 5 トライのうち 3 トライでその軽減・回復を使ったという意味で、全トライで使ったものは濃く、一部だけのものは薄く表示します（印は「ギミックごと」と同じで、四角が軽減、丸が回復、点線が敵へのデバフです）。秒数は攻撃からの秒数の中央値、時刻は到達したトライの中央値です。${dmgOn ? '赤い数字はその人が受けたダメージの中央値です。' : ''}列は人ごとで、見出しのポジションは選んでいるトライのものです。行をクリックすると、そのギミックに最後に到達したトライの「軽減・ヒール」タブを開きます。`;
   $('#mtWrap').querySelectorAll('.mtr').forEach((tr) => (tr.onclick = () => { const i = +tr.dataset.p; if (i !== state.sel) selectPull(i, false); setView('sup'); unfollow(); seek(Math.max(0, +tr.dataset.t - 2000)); }));
 }
 
@@ -2531,7 +2564,7 @@ function renderAdv() {
   const rootI = a.root && a.root.death ? deaths.findIndex((d) => d.id === a.root.death.id && d.t === a.root.death.t) : -1;
   const di = advDeath !== null && deaths[advDeath] ? advDeath : Math.max(0, rootI);
   const d = deaths[di];
-  const r = WS.advise(p, a, d, { recastOf, shapes: DB.shapes, samples: KN.samplesFor(p), labels: positionsOf(p),
+  const r = WS.advise(p, a, d, { recastOf, shapes: DB.shapes, samples: KN.samplesFor(p), labels: positionsOf(p), party: true,
     avoidable: (id) => !!(DB.oopsy[id] && /Warn|Fail/.test(DB.oopsy[id].cat)) });
   advCur = r;
   const who = posName(p, r.id), N = (v) => Math.round(v).toLocaleString();
@@ -2563,7 +2596,10 @@ function renderAdv() {
   const ghost = pos && pos.unsafe ? `<p class="ghostnote note">いつもの動きを今回の配置に重ねると避けるべき範囲に入ってしまうため、いつもの動きは表示していません。</p>`
     : pos && pos.model ? `<p class="ghostnote">フィールドに、${esc(modelName(pos.model))}での動き${turned}を<b>金色の点線（いつもの動き）</b>で重ねています。実線は今回の動きです（死亡の ${GH_BEFORE / 1000} 秒前から）。</p>
       <button type="button" id="advPlay" class="advplay">動きを比べる（${fmt(Math.max(0, r.t - 8000))} から再生）</button>` : '';
-  const posSec = pos ? `<section class="asec"><h3>本来いるべき位置 <span class="atag">ナレッジから推測</span></h3><p>${posTxt}</p>${ghost}</section>` : '';
+  // everyone else's usual movement at the same moment (the whole party as ghosts)
+  const others = r.party || [];
+  const partyGh = others.length ? `<label class="advparty"><input type="checkbox" id="advParty"${advPartyOn() ? ' checked' : ''}> ほかのメンバーのいつもの動きも重ねる（${others.length}人：${others.map((x) => esc(positionsOf(p)[x.id] || jobName(p, x.id))).join('・')}）</label>${pos && !pos.model ? `<button type="button" id="advPlay" class="advplay">動きを比べる（${fmt(Math.max(0, r.t - 8000))} から再生）</button>` : ''}` : '';
+  const posSec = pos ? `<section class="asec"><h3>本来いるべき位置 <span class="atag">ナレッジから推測</span></h3><p>${posTxt}</p>${ghost}${partyGh}</section>` : '';
   const mech = r.mech ? `<section class="asec"><h3>ギミックの種類 <span class="atag">ログから推測</span></h3><p>${esc(r.ability)}：${esc([r.mech.kind, r.mech.shape].filter(Boolean).join('・') || `${r.mech.hits}人に命中`)}<br>
       <a href="https://www.google.com/search?q=${encodeURIComponent(`${p.zone || ''} ${r.ability} 攻略`)}" target="_blank" rel="noopener">攻略情報を検索する（外部サイト）</a></p></section>` : '';
   const flow = r.flow.length ? `<section class="asec"><h3>直前の流れ（${esc(who)}）</h3>${r.flow.map((f) => `<div class="aflow ${f.kind}"><span class="t">${fmt(f.t)}</span>
@@ -2576,6 +2612,7 @@ function renderAdv() {
     <div class="note rnote">試作のため、ホストだけに表示しています（共有で開いた人には見えません）。「ポジション」で MT〜D4 を設定すると、ポジション名で表示し、同じポジションの記録と比べます。</div>`;
   $('#knExport').onclick = () => KN.exportFile();
   $('#advSel').onchange = (e) => { advDeath = +e.target.value; advKey = ''; renderAdv(); advSeek(); };
+  if ($('#advParty')) $('#advParty').onchange = (e) => { try { localStorage.setItem('wipescope.advParty', e.target.checked ? 'on' : 'off'); } catch (er) { /* ignore */ } draw(); };
   if ($('#advPlay')) $('#advPlay').onclick = () => { unfollow(); seek(Math.max(0, r.t - 8000)); setPlaying(true); };
 }
 // where the model of the usual movement came from: a pull loaded now, this browser's records or the shared knowledge
@@ -2593,12 +2630,37 @@ function advSeek() { if (advCur) { unfollow(); setPlaying(false); seek(advCur.t 
 // on the field, around the moment of the death: the usual spot(s) (dashed rings), the player's real path (solid) and
 // the usual movement replayed from a model pull as a ghost (gold, dashed), so both can be followed side by side
 const GH_BEFORE = 10000, GH_AFTER = 2000;
+const advPartyOn = () => { try { return localStorage.getItem('wipescope.advParty') !== 'off'; } catch (e) { return true; } };
+// another member's usual movement: a fainter ghost with their job, and their path so far
+function drawPartyGhost(p, r, x, o) {
+  const pos = x.pos, m = pos.model;
+  const turn = (q) => { if (!q) return null; const [gx, gy] = WS.xform(m.g, pos.center, q[0], q[1]); return { x: gx, y: gy }; };
+  const g = turn(WS.trackAt(m.tr, o));
+  ctx.beginPath(); ctx.setLineDash([4, 4]); ctx.strokeStyle = CV.accent; ctx.globalAlpha = 0.45; ctx.lineWidth = 1.5;
+  let first = true;
+  for (let k = -GH_BEFORE; k <= Math.min(o, GH_AFTER); k += 200) {
+    const q = turn(WS.trackAt(m.tr, k));
+    if (!q) continue;
+    if (first) { ctx.moveTo(X(q.x), Y(q.y)); first = false; } else ctx.lineTo(X(q.x), Y(q.y));
+  }
+  ctx.stroke();
+  if (!g) return;
+  const GR = Math.max(10, L(0.9));
+  ctx.globalAlpha = 0.75; ctx.setLineDash([3, 2]); ctx.lineWidth = 1.5; ctx.strokeStyle = CV.accent;
+  ctx.beginPath(); ctx.arc(X(g.x), Y(g.y), GR, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(201,167,95,.12)'; ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = CV.accent; ctx.font = `700 11px ${CV.font}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+  ctx.fillText(jobKana(p.jobs[x.id] || '?'), X(g.x), Y(g.y) + 0.5);
+  ctx.textBaseline = 'alphabetic';
+}
 function drawAdvGhost(p, t) {
   const r = advCur, pos = r && r.position;
   if (!pos) return;
   const o = t - r.t;
   if (o < -GH_BEFORE || o > GH_AFTER) return;
   ctx.save();
+  if (advPartyOn()) for (const x of r.party || []) drawPartyGhost(p, r, x, o);
+  ctx.globalAlpha = 1; ctx.setLineDash([]);
   ctx.lineWidth = 1.5; ctx.strokeStyle = CV.accent; ctx.fillStyle = CV.accent; ctx.textAlign = 'center';
   if (pos.spots && pos.spots.length && o > -6000) {
     ctx.setLineDash([4, 3]); ctx.globalAlpha = 0.8;

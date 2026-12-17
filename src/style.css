@@ -634,3 +634,20 @@ body.view-mtab .stage, body.view-mtab .lanes { display: none !important; }
   .lpc.num .raw, .lpc.aft b { font-size: 13px; }
   .lph { padding: 0 4px; font-size: 11px; }
 }
+
+/* 1秒ごと・この会のまとめ in the look of ギミックごと: role-coloured lanes, chips, bars for how long an effect lasted */
+.mtable th.mc.lane { border-top: 3px solid var(--rc); }
+.mtable td.ln { position: relative; border-left: 1px solid var(--line); background: color-mix(in srgb, var(--rc) 4%, transparent); }
+.mtc { display: flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--ink); line-height: 1.3; margin: 2px 0; }
+.mtc i { flex: none; width: 20px; height: 20px; display: grid; place-items: center; font-size: 9.5px; font-weight: 700; line-height: 1; font-style: normal; color: #fff;
+  background: color-mix(in srgb, var(--rc) 70%, #000); border: 1.5px solid var(--rc); border-radius: 4px; letter-spacing: -.05em; }
+.mtc.k-heal i { border-radius: 50%; }
+.mtc.k-boss i { border-style: dashed; background: color-mix(in srgb, var(--cv-debuff-line) 55%, #000); border-color: var(--cv-debuff-line); }
+.mtc.pet i { background: transparent; color: var(--rc); }
+.mtc.some { opacity: .55; }
+.mtc small { margin-left: 4px; color: var(--faint); font-family: var(--num); font-size: 11px; }
+.mtc small.hl { color: var(--ok); }
+.mtbar { position: absolute; width: 4px; border-radius: 2px; background: var(--rc); opacity: .85; }
+@media print { body.view-mtab .mtc i { color: #000 !important; background: transparent; } }
+.advparty { display: block; margin-top: 8px; font-size: 12px; color: var(--dim); }
+.advparty input { margin-right: 6px; vertical-align: -2px; }
